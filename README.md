@@ -65,7 +65,14 @@ Or just open `index.html` in a browser.
    with its source line, warns when it sits outside the reference range
    printed in the report, requires an explicit "I checked these values"
    tick, and offers **Copy extraction debug** (the exact lines read, copied
-   by the user — never uploaded) for reporting a wrong pick. Photos and
+   by the user — never uploaded) for reporting a wrong pick. An optional
+   **extraction-model second reader** (DistilBERT-SQuAD, ~66 MB one-time
+   download, then cached/offline, free open weights running in-browser)
+   can re-read the result rows on demand: agreement is noted, disagreement
+   flagged on the verify screen, and its proposals are deterministically
+   validated (verbatim in the document, plausible, not a range bound)
+   before they can appear — the parser's structured-row values and the
+   user's explicit check remain in charge. Photos and
    scanned/image-only PDFs can't be read yet (no OCR in
    this static build): the app says so and offers **manual entry** instead.
    OCR arrives with the Phase 2 backend. The same reading/rejection applies

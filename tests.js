@@ -5,6 +5,7 @@ const Profile = require("./profile.js");
 const Meal = require("./meal-agent.js");
 const Agent = require("./agent.js");
 const Extract = require("./extract.js");
+const ExtractQa = require("./extract-qa.js");
 const FoodVision = require("./food-vision.js");
 const Auth = require("./auth.js");
 const Data = require("./data.js");
@@ -319,6 +320,41 @@ check("regression: result-table rows beat interpretation text (B12, impaired ran
   }
   assert.strictEqual(Extract.parseDateIn("Report Generated : 02/Nov/2026"), "2026-11-02");
   assert.strictEqual(Extract.parseDateIn("Sample Collected: 02-Nov-2026"), "2026-11-02");
+});
+
+check("extraction-model second reader: chunking, validation, disagreement flags", () => {
+  const text = [
+    "Hba1c (Glycosylated Hemoglobin) 5.40 % 4.2 - 5.7",
+    "Glucose, Fasting 91.2 mg/dl 70 - 100",
+    "Interpretation: High values of HbA1c may be caused due to iron deficiency, vitamin B12 deficiency.",
+    "Impaired fasting glucose(Prediabetes) : 100 - 126 mg/dl"
+  ].join("\n");
+  // Context given to the model excludes interpretation/reference traps.
+  assert.deepStrictEqual(ExtractQa.relevantLines(text, "hba1c"),
+    ["Hba1c (Glycosylated Hemoglobin) 5.40 % 4.2 - 5.7"]);
+  assert.deepStrictEqual(ExtractQa.relevantLines(text, "glucose"),
+    ["Glucose, Fasting 91.2 mg/dl 70 - 100"]);
+  // Token-spaced answer spans parse to the result number.
+  assert.strictEqual(ExtractQa.parseAnswerSpan("5. 40 %").value, 5.4);
+  assert.strictEqual(ExtractQa.parseAnswerSpan("91. 2 mg / dl 70 - 100").value, 91.2);
+  assert.strictEqual(ExtractQa.parseAnswerSpan("100 - 126 mg / dl"), null);
+  // Validation: hallucinated, B12-glued and range answers are rejected.
+  assert.ok(ExtractQa.validateQaAnswer("hba1c", "5. 40 %", 0.46, text, Extract.PARAMETERS).ok);
+  assert.strictEqual(ExtractQa.validateQaAnswer("hba1c", "12", 0.9, text, Extract.PARAMETERS).ok, false);
+  assert.strictEqual(ExtractQa.validateQaAnswer("hba1c", "9.9 %", 0.9, text, Extract.PARAMETERS).ok, false);
+  assert.strictEqual(ExtractQa.validateQaAnswer("glucose", "100 - 126 mg / dl", 0.97, text, Extract.PARAMETERS).ok, false);
+  // Combine: agreement noted, disagreement flagged, model-only added.
+  const parser = Extract.parseMedicalText(text).extracted;
+  const qaAgree = ExtractQa.validateQaAnswer("hba1c", "5. 40 %", 0.46, text, Extract.PARAMETERS).result;
+  const combined = ExtractQa.combineWithParser(parser, [qaAgree]);
+  assert.strictEqual(combined.agreed, 1);
+  assert.ok(combined.items.find(e => e.parameterId === "hba1c").note.includes("agrees"));
+  const qaWrong = { ...qaAgree, value: 4.2, snippet: "Hba1c (Glycosylated Hemoglobin) 5.40 % 4.2 - 5.7" };
+  const flagged = ExtractQa.combineWithParser(parser, [qaWrong]);
+  assert.strictEqual(flagged.disagreed, 1);
+  const item = flagged.items.find(e => e.parameterId === "hba1c");
+  assert.strictEqual(item.value, 5.4); // parser value stays; user decides
+  assert.ok(item.warning.includes("Second reader disagreement"));
 });
 
 check("prescription text counts as medical details with no invented labs", () => {

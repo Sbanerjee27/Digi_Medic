@@ -70,23 +70,30 @@
   var RED_FLAGS = ["chest pain", "breathless", "shortness of breath", "faint", "unconscious", "vomiting", "stomach pain", "rapid breathing", "confused", "confusion", "drowsy", "ketone", "can't breathe", "cannot breathe"];
   var DOSE_WORDS = ["dose", "dosage", "insulin", "increase my", "decrease my", "stop my medicine", "stop taking", "change my medicine", "how much metformin", "tablet"];
 
-  function answer(state, role, question) {
+  /* Safety gates, enforced in code BEFORE any agent (rule or LLM) sees
+     patient data: red flags, dose/diagnosis requests, revoked consent.
+     Returns a refusal string, or null when the question may proceed. */
+  function gate(state, role, question) {
     var q = " " + String(question || "").toLowerCase().trim() + " ";
-
     if (RED_FLAGS.some(function (w) { return q.indexOf(w) !== -1; })) {
       return "Those symptoms can be serious — please contact your doctor or local emergency services now rather than asking me. I am a test-phase agent and cannot assess symptoms. " + DISCLAIMER;
     }
     if (DOSE_WORDS.some(function (w) { return q.indexOf(w) !== -1; }) || q.indexOf("diagnos") !== -1) {
       return "I can't diagnose or advise on medication or doses — that is your doctor's call. I can summarise your recorded values, trends, meals and upcoming tests from the data in the app. " + DISCLAIMER;
     }
-
-    /* Consent gate: doctor agent sees patient data only under active consent. */
     if (role === "doctor" && !state.consent.doctorAccess) {
       if (/(consent|access|revoked|why)/.test(q)) {
         return "Doctor access is currently revoked by the patient (scope was: " + state.consent.scope + "). Under the Digi Medic consent model I cannot read or summarise patient data until the patient grants access again from Patient → Access & audit.";
       }
       return "I can't answer questions about this patient's data right now — the patient has revoked doctor consent, so the record is blocked for the doctor account, including me. The patient can re-grant access from Patient → Access & audit.";
     }
+    return null;
+  }
+
+  function answer(state, role, question) {
+    var q = " " + String(question || "").toLowerCase().trim() + " ";
+    var refusal = gate(state, role, question);
+    if (refusal) return refusal;
 
     if (/(hello|\bhi\b|hey|namaste)/.test(q) && q.length < 30) {
       return "Hello! I read the data in Digi Medic and answer from it — try asking about glucose, HbA1c, blood pressure, LDL, meals, peaks above 200, the next test, or ask for a summary.";
@@ -175,7 +182,7 @@
     return base;
   }
 
-  var api = { answer: answer, suggestions: suggestions, DISCLAIMER: DISCLAIMER };
+  var api = { answer: answer, gate: gate, summary: summary, suggestions: suggestions, DISCLAIMER: DISCLAIMER };
   global.DigiMedicAgent = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
 })(typeof window !== "undefined" ? window : globalThis);

@@ -451,7 +451,7 @@
     if (isText(file)) {
       return file.text().then(function (text) {
         var parsed = parseMedicalText(text, { fileName: file.name });
-        return Object.assign(base, parsed, { readable: true, reason: parsed.ok ? "" : "no-medical-details" });
+        return Object.assign(base, parsed, { readable: true, rawText: text.slice(0, 30000), reason: parsed.ok ? "" : "no-medical-details" });
       }).catch(function () {
         return Object.assign(base, { ok: false, readable: false, reason: "read-error",
           message: "I couldn't read that file. Please try a text-based PDF report." });
@@ -498,7 +498,7 @@
           });
         }
         var parsed = parseMedicalText(text, { fileName: file.name });
-        return Object.assign(base, parsed, { readable: true, reason: parsed.ok ? "" : "no-medical-details" });
+        return Object.assign(base, parsed, { readable: true, rawText: text.slice(0, 30000), reason: parsed.ok ? "" : "no-medical-details" });
       }).catch(function () {
         return Object.assign(base, {
           ok: false, readable: false, reason: "pdf-parse-error",

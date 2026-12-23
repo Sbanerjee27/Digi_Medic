@@ -7,6 +7,7 @@
   const MealAgent = window.DigiMedicMealAgent;
   const FoodVision = window.DigiMedicFoodVision;
   const Extract = window.DigiMedicExtract;
+  const ExtractQa = window.DigiMedicExtractQa;
   const Config = window.DigiMedicConfig || { GOOGLE_CLIENT_ID: "" };
   let state = null; // currently displayed patient workspace (own, or selected patient for doctor)
   let stateOwner = null; // email whose workspace `state` is — saves go only there
@@ -20,6 +21,7 @@
   let uploadError = "";
   let lastDebug = ""; // copyable extraction debug from the last read file
   let debugCopied = "";
+  let qaMessage = ""; // extraction-model second-reader status/result
   let uploadReading = false;
   let manualEntry = false; // reports tab manual-entry form open
   let signInError = "";
@@ -110,6 +112,42 @@
       ${debugText ? `<button type="button" class="btn secondary" id="${prefix}-copy-debug" style="margin-top:8px">📋 Copy extraction debug</button>
       <p class="muted small">If a value looks wrong, copy this and send it to Buddy — it shows the exact lines the agent read. It contains report text, so share only with someone you trust.</p>` : ""}
       ${debugCopied ? `<p class="muted small" role="status">${esc(debugCopied)}</p>` : ""}`;
+  }
+  function secondReaderHtml(prefix, rawText) {
+    if (!rawText || !ExtractQa) return "";
+    return `<button type="button" class="btn secondary" id="${prefix}-second-reader" style="margin-top:8px">
+      🤖 Second reader: extraction model (~${ExtractQa.DOWNLOAD_MB} MB first time, then cached)</button>
+      <p class="muted small">Optional double-check: an on-device extraction model re-reads the result rows.
+      Agreement is noted, disagreement is flagged here — your check below stays the final gate.
+      Free, runs in your browser, report text never leaves this device.</p>
+      ${qaMessage ? `<p class="muted small" role="status">${esc(qaMessage)}</p>` : ""}`;
+  }
+  /* Run the extraction model and fold its validated readings into the
+     verify list. apply(items) stores the combined list; rerender()
+     redraws (preserving onboarding typing where needed). */
+  function wireSecondReader(prefix, holder, apply, rerender) {
+    const btn = document.getElementById(prefix + "-second-reader");
+    if (!btn || !holder || !holder.rawText) return;
+    btn.onclick = () => {
+      btn.disabled = true;
+      qaMessage = "Loading extraction model…";
+      ExtractQa.runSecondReader(holder.rawText, Extract.PARAMETERS, st => {
+        qaMessage = st.message + (st.state === "loading" && st.progress ? " " + st.progress + "%" : "");
+        btn.textContent = "🤖 " + qaMessage;
+      }).then(qaResults => {
+        const combined = ExtractQa.combineWithParser(holder.extracted || [], qaResults);
+        combined.items.forEach(e => { if (!e.date) e.date = holder.reportDate || null; });
+        holder.extracted = combined.items;
+        qaMessage = "Second reader done: " + combined.agreed + " agreed, " +
+          combined.disagreed + " disagreement(s) flagged, " + combined.added +
+          " extra value(s) proposed. Please re-check the values below.";
+        apply(combined.items);
+        rerender();
+      }).catch(() => {
+        qaMessage = "Extraction model couldn't load on this device — parser values stand alone. Check them against your report as usual.";
+        rerender();
+      });
+    };
   }
   function wireCopyDebug(prefix, debugText) {
     const btn = document.getElementById(prefix + "-copy-debug");
@@ -317,7 +355,7 @@
         <p class="muted small">PDF or image, at least one file. On upload the agent reads the file: text-based PDFs are parsed in your browser and only values actually found in the document are shown for verification. If the file has no medical details it is rejected — nothing is invented. Photos/scanned PDFs can't be read yet (OCR in Phase 2); use manual entry for those.</p>
         ${onboardingReading ? `<div class="notice" role="status">🤖 Reading your file…</div>` : ""}
         ${onboarding && onboarding.fileName ? `<div class="notice"><strong>${esc(onboarding.fileName)}</strong> — medical details found ✅
-          ${extracted.length ? "<br>Values read from your file — verify before continuing:" + verifyFieldsHtml(extracted, "ob") + verifyConfirmHtml("ob", onboarding.debugText)
+          ${extracted.length ? "<br>Values read from your file — verify before continuing:" + verifyFieldsHtml(extracted, "ob") + secondReaderHtml("ob", onboarding.rawText) + verifyConfirmHtml("ob", onboarding.debugText)
             : "<br>Prescription details found; no lab values to add to trends."}</div>` : ""}
         <button type="button" class="btn secondary" id="ob-manual-toggle" style="width:100%;margin-top:8px">${onboardingManual ? "Hide manual entry" : "Enter values manually instead"}</button>
         ${onboardingManual ? manualValuesHtml("ob") : ""}
@@ -363,7 +401,7 @@
           onboarding = {
             fileName: chosen.name, fileKind: keep.kind,
             extracted: result.extracted, reportDate: result.reportDate,
-            isPrescription: result.isPrescription, debugText: result.debugText || ""
+            isPrescription: result.isPrescription, debugText: result.debugText || "", rawText: result.rawText || ""
           };
           lastDebug = result.debugText || "";
           onboardingError = "";
@@ -375,7 +413,12 @@
         renderOnboarding(); restoreTyped(keep);
       });
     };
-    if (onboarding) wireCopyDebug("ob", onboarding.debugText);
+    if (onboarding) {
+      wireCopyDebug("ob", onboarding.debugText);
+      wireSecondReader("ob", onboarding, () => {}, () => {
+        const keep = keepTyped(); renderOnboarding(); restoreTyped(keep);
+      });
+    }
     document.getElementById("ob-manual-toggle").onclick = () => {
       const keep = keepTyped();
       onboardingManual = !onboardingManual;
@@ -467,7 +510,7 @@
     if (pendingUpload) {
       verify = `<div class="card"><h2>Verify values read from your file</h2>
         <p class="muted">From <strong>${esc(pendingUpload.fileName)}</strong>${pendingUpload.reportDate ? " · report date " + esc(pendingUpload.reportDate) : ""}. Only values actually found in the document are shown, with the line each came from. Nothing enters your trends until you confirm.</p>
-        ${pendingUpload.extracted.length ? verifyFieldsHtml(pendingUpload.extracted, "up") + verifyConfirmHtml("up", pendingUpload.debugText)
+        ${pendingUpload.extracted.length ? verifyFieldsHtml(pendingUpload.extracted, "up") + secondReaderHtml("up", pendingUpload.rawText) + verifyConfirmHtml("up", pendingUpload.debugText)
           : "<p class=\"muted\">Prescription details found; no lab values to add to trends.</p>"}
         <div class="row"><button class="btn" id="confirm-upload" ${pendingUpload.extracted.length ? "disabled" : ""}>Confirm &amp; add to trends</button>
         <button class="btn secondary" id="cancel-upload">Discard</button></div></div>`;
@@ -627,7 +670,7 @@
           pendingUpload = {
             fileName: chosen.name, kind,
             extracted: result.extracted, reportDate: result.reportDate,
-            isPrescription: result.isPrescription, debugText: result.debugText || ""
+            isPrescription: result.isPrescription, debugText: result.debugText || "", rawText: result.rawText || ""
           };
           lastDebug = result.debugText || ""; debugCopied = "";
           uploadError = "";
@@ -640,7 +683,10 @@
         render();
       });
     };
-    if (pendingUpload) wireCopyDebug("up", pendingUpload.debugText);
+    if (pendingUpload) {
+      wireCopyDebug("up", pendingUpload.debugText);
+      wireSecondReader("up", pendingUpload, () => {}, () => render());
+    }
     wireCopyDebug("err", lastDebug);
     const checkedBox = document.getElementById("up-checked");
     if (checkedBox) checkedBox.onchange = () => {
