@@ -1,9 +1,27 @@
-# Activate “Sign in with Google” — one-time setup (~5 minutes)
+# “Sign in with Google” — status: LIVE ✅
 
-Digi Medic already contains the complete Google sign-in code
-(Google Identity Services). It activates as soon as a Google OAuth
-**Client ID** is pasted into `config.js`. Only the repo owner can create
-that Client ID, because it lives in his Google Cloud account.
+Google sign-in is activated. The OAuth client was created in the owner's
+Google Cloud account on 23 Dec 2026:
+
+- **Project:** Digi Medic (`digi-medic`)
+- **OAuth consent screen:** External, publishing status **Testing** —
+  only listed test users can sign in. Test user added:
+  `banerjeesurajit222@gmail.com` (patient).
+- **OAuth client:** “Digi Medic Web” (Web application), authorised
+  JavaScript origins `https://sbanerjee27.github.io` and
+  `http://localhost:8000`.
+- **Client ID** is wired into `config.js` (`GOOGLE_CLIENT_ID`).
+
+## Adding the doctor Gmail later
+
+Two places, both required while in Testing mode:
+
+1. **Google Cloud Console** → project `digi-medic` → APIs & Services →
+   OAuth consent screen → Test users → **Add users** → doctor's Gmail.
+2. **`config.js`** → add the same Gmail to `ALLOWLIST.doctor`, then
+   commit/push.
+
+## How it was set up (reference)
 
 > A Client ID is **public** — safe to commit to this repo. There is **no
 > client secret** in this flow; never add one to frontend code.

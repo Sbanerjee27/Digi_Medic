@@ -6,8 +6,8 @@ against glucose, and share access with your doctor only under explicit, revocabl
 consent — with a full audit trail.
 
 > 🧪 **Test build — seed data only.** This version runs entirely in the browser with
-> fictional data. Do **not** enter real medical data yet. Google sign-in code is complete
-> and activates with a free OAuth Client ID — see
+> fictional data. Do **not** enter real medical data yet. Google sign-in is live with the
+> project's free OAuth Client ID wired into `config.js` — see
 > [SETUP-GOOGLE-SIGNIN.md](SETUP-GOOGLE-SIGNIN.md). See [PRODUCT-PLAN.md](PRODUCT-PLAN.md) for the full plan,
 > security model, and roadmap.
 
@@ -31,10 +31,12 @@ Or just open `index.html` in a browser.
 
 1. **Sign-in with Google (Gmail)** — real Google Identity Services flow,
    invite-only allowlist in `config.js` (patient Gmail pre-listed; add the
-   doctor test Gmail). One-time activation:
-   [SETUP-GOOGLE-SIGNIN.md](SETUP-GOOGLE-SIGNIN.md) (~5 min, paste Client ID
-   into `config.js`). Until then, clearly-labelled **test entry** as Patient
-   or Doctor remains available. Non-allowlisted Gmails are rejected.
+   doctor test Gmail later). The OAuth client "Digi Medic Web" exists in
+   Google Cloud project `digi-medic` (consent screen External, **Testing**
+   mode, patient Gmail added as test user) and its Client ID is wired into
+   `config.js` — details in [SETUP-GOOGLE-SIGNIN.md](SETUP-GOOGLE-SIGNIN.md).
+   Clearly-labelled **test entry** as Patient or Doctor remains available
+   as a secondary fallback. Non-allowlisted Gmails are rejected.
 2. **Patient dashboard** — trendline cards that behave honestly by data-point count:
    0 points = empty state, 1 = value against reference band, 2 = dots + dashed
    connector + delta ("not yet a trend"), 3+ = full trendline. Next test date and a
@@ -94,6 +96,6 @@ data-layer boundary (`data.js`) where production services slot in.
 - `app.js` — patient & doctor UI + agent chat widget
 - `agent.js` — grounded chatbot responder (reads current state, consent-aware)
 - `auth.js` — Google Identity Services sign-in, session, allowlist role mapping
-- `config.js` — Google Client ID + invite allowlist (edit this to activate)
+- `config.js` — Google Client ID (wired) + invite allowlist
 - `SETUP-GOOGLE-SIGNIN.md` — one-time Google OAuth setup steps
 - `PRODUCT-PLAN.md` — full product plan
