@@ -2,8 +2,9 @@
  *
  * Real Google sign-in via Google Identity Services (GIS) ID-token flow.
  * The browser receives a signed ID token (JWT) from Google; here we decode
- * its payload client-side to read name/email/picture and map the email to a
- * role via the invite-only allowlist in config.js.
+ * its payload client-side to read name/email/picture. ANY verified Google
+ * account may sign in (multi-user); the role (Patient/Doctor) is chosen at
+ * onboarding and stored in the profile registry (profile.js), not here.
  *
  * SECURITY NOTE (plain): client-side decoding does NOT verify the token
  * signature. That is acceptable only for this seed-data test build. In
@@ -33,16 +34,6 @@
     return JSON.parse(json);
   }
 
-  function roleForEmail(email, allowlist) {
-    if (!email || !allowlist) return null;
-    var e = String(email).trim().toLowerCase();
-    var roles = ["patient", "doctor"];
-    for (var i = 0; i < roles.length; i++) {
-      var list = (allowlist[roles[i]] || []).map(function (x) { return String(x).trim().toLowerCase(); });
-      if (list.indexOf(e) !== -1) return roles[i];
-    }
-    return null;
-  }
 
   /* Pure core of the GIS callback — testable with a mocked credential.
      Returns { ok:true, session } or { ok:false, error }. */
@@ -50,19 +41,17 @@
     var claims;
     try { claims = decodeJwtPayload(credential); }
     catch (e) { return { ok: false, error: "Could not read the Google sign-in token. Please try again." }; }
-    if (!claims.email) return { ok: false, error: "Google did not share an email address, so we cannot check the invite list." };
+    if (!claims.email) return { ok: false, error: "Google did not share an email address, so we cannot create your Digi Medic account." };
     if (claims.email_verified === false) return { ok: false, error: "That Google email is not verified, so sign-in was refused." };
     var now = nowSeconds || Math.floor(Date.now() / 1000);
     if (claims.exp && claims.exp < now) return { ok: false, error: "That Google sign-in has expired. Please sign in again." };
-    var role = roleForEmail(claims.email, (config || {}).ALLOWLIST);
-    if (!role) {
-      return { ok: false, error: claims.email + " is not on the Digi Medic invite list yet. This test build is invite-only (one patient, one doctor). Ask the patient to add your email to config.js ALLOWLIST." };
-    }
+    /* Multi-user: no allowlist. Role comes from the stored profile, or is
+       chosen during onboarding for a first-time account (role: null here). */
     return {
       ok: true,
       session: {
         provider: "google",
-        role: role,
+        role: null, // resolved from profile / onboarding choice
         name: claims.name || claims.email,
         email: claims.email,
         picture: claims.picture || "",
@@ -113,7 +102,6 @@
 
   var api = {
     decodeJwtPayload: decodeJwtPayload,
-    roleForEmail: roleForEmail,
     sessionFromCredential: sessionFromCredential,
     saveSession: saveSession,
     loadSession: loadSession,

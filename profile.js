@@ -78,7 +78,12 @@
   function routeFor(email, storage) { return needsOnboarding(email, storage) ? "onboarding" : "dashboard"; }
 
   function createProfile(email, role, input, storage, now) {
-    var v = validateProfile(input, { requireFile: true, now: now });
+    if (role !== "patient" && role !== "doctor") {
+      return { ok: false, errors: { role: "Choose whether you are a Patient or a Doctor." } };
+    }
+    /* Patients must upload a prescription/test file; doctors onboard with
+       name + DOB (upload optional sample). */
+    var v = validateProfile(input, { requireFile: role === "patient", now: now });
     if (!v.ok) return { ok: false, errors: v.errors };
     var registry = loadRegistry(storage);
     var key = normEmail(email);
@@ -89,7 +94,7 @@
       firstName: String(input.firstName).trim(),
       lastName: String(input.lastName).trim(),
       dob: input.dob,
-      document: { name: input.fileName, kind: input.fileKind || "Test report" },
+      document: { name: input.fileName || "", kind: input.fileKind || "Test report" },
       createdAt: ts,
       updatedAt: ts
     };
@@ -121,6 +126,13 @@
     saveRegistry(registry, storage);
   }
 
+  /* All profiles registered on this device (test phase). Phase 2: query
+     Supabase profiles with RLS. */
+  function listProfiles(storage) {
+    var registry = loadRegistry(storage);
+    return Object.keys(registry).sort().map(function (k) { return registry[k]; });
+  }
+
   function fullName(profile) {
     return profile ? (profile.firstName + " " + profile.lastName).trim() : "";
   }
@@ -137,6 +149,7 @@
     createProfile: createProfile,
     updateProfile: updateProfile,
     deleteProfile: deleteProfile,
+    listProfiles: listProfiles,
     fullName: fullName
   };
   global.DigiMedicProfile = api;

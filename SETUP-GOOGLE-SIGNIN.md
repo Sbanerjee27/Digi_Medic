@@ -4,22 +4,27 @@ Google sign-in is activated. The OAuth client was created in the owner's
 Google Cloud account on 23 Dec 2026:
 
 - **Project:** Digi Medic (`digi-medic`)
-- **OAuth consent screen:** External, publishing status **Testing** —
-  only listed test users can sign in. Test user added:
-  `banerjeesurajit222@gmail.com` (patient).
+- **OAuth consent screen:** External. It started in publishing status
+  **Testing** (only listed test users pass Google's gate); for multi-user
+  sign-in it must be **Published** (see below).
 - **OAuth client:** “Digi Medic Web” (Web application), authorised
   JavaScript origins `https://sbanerjee27.github.io` and
   `http://localhost:8000`.
 - **Client ID** is wired into `config.js` (`GOOGLE_CLIENT_ID`).
 
-## Adding the doctor Gmail later
+## Multi-user: publish the consent screen (one-time, free)
 
-Two places, both required while in Testing mode:
+The app itself accepts **any verified Google account** — there is no invite
+list in the code. But while the consent screen is in **Testing** status,
+Google itself blocks everyone except listed test users. To let friends sign
+in:
 
 1. **Google Cloud Console** → project `digi-medic` → APIs & Services →
-   OAuth consent screen → Test users → **Add users** → doctor's Gmail.
-2. **`config.js`** → add the same Gmail to `ALLOWLIST.doctor`, then
-   commit/push.
+   OAuth consent screen → **Publish app** → confirm.
+2. No code change or redeploy needed. New users then land on onboarding and
+   choose Patient or Doctor. (Basic profile/email scopes only, so no Google
+   verification review is normally required; users may see an
+   "unverified app" notice until/unless the app is verified.)
 
 ## How it was set up (reference)
 
@@ -38,7 +43,7 @@ Two places, both required while in Testing mode:
      your Gmail → **Save and continue** through Scopes (add nothing) and
      Test users (add your Gmail, and the doctor test Gmail if you have one).
    - While the app is in “Testing” status, only listed test users can sign
-     in — perfect for this invite-only phase.
+     in; **Publish app** when ready for multi-user sign-in.
 4. Open **APIs & Services → Credentials → Create credentials → OAuth client ID**:
    - Application type: **Web application**
    - Name: `Digi Medic Web`
@@ -53,20 +58,17 @@ Two places, both required while in Testing mode:
    ```js
    GOOGLE_CLIENT_ID: "1234567890-abcdef.apps.googleusercontent.com",
    ```
-   Also add the doctor test account's Gmail under `ALLOWLIST.doctor`
-   (your Gmail is already allowlisted as patient).
 6. Commit/push (or ask Buddy to push). GitHub Pages redeploys in a minute.
 7. Open https://sbanerjee27.github.io/Digi_Medic/ — the real
-   **Sign in with Google** button now appears. Sign in with your Gmail;
-   you should land in the Patient view with your name/photo in the header.
-   Any other Gmail is rejected with an “not on the invite list” message —
-   try it to verify the allowlist works.
+   **Sign in with Google** button now appears. Sign in with any Google
+   account; first time you choose Patient or Doctor at onboarding, after
+   that you land straight in your own dashboard.
 
 ## Honest security note
 
 In this test build the browser decodes Google's ID token client-side to
-read name/email and check the allowlist; it does not verify the token
-signature. That is fine for seed data. Before any real medical data,
+read name/email; it does not verify the token
+signature. That is fine for this test phase. Before any real medical data,
 Phase 2 moves authentication server-side (Supabase Auth / OIDC) with
 signature verification, MFA for the doctor account, and consent checks on
 every request — see `PRODUCT-PLAN.md` §6.

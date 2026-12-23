@@ -5,8 +5,11 @@ reports and prescriptions, see trendlines of major health parameters, track meal
 against glucose, and share access with your doctor only under explicit, revocable
 consent — with a full audit trail.
 
-> 🧪 **Test build — seed data only.** This version runs entirely in the browser with
-> fictional data. Do **not** enter real medical data yet. Google sign-in is live with the
+> 🧪 **Test build — multi-user, browser-only.** Any Google account can sign in;
+> each user's data is stored separately in this browser (localStorage keyed by
+> email). The repo is public and localStorage is not secure storage, so do
+> **not** enter real medical data yet — that waits for the Phase 2 backend
+> (Supabase free tier) and a private repo. Google sign-in is live with the
 > project's free OAuth Client ID wired into `config.js` — see
 > [SETUP-GOOGLE-SIGNIN.md](SETUP-GOOGLE-SIGNIN.md). See [PRODUCT-PLAN.md](PRODUCT-PLAN.md) for the full plan,
 > security model, and roadmap.
@@ -29,14 +32,18 @@ Or just open `index.html` in a browser.
 
 ## What to test
 
-1. **Sign-in with Google (Gmail)** — real Google Identity Services flow,
-   invite-only allowlist in `config.js` (patient Gmail pre-listed; add the
-   doctor test Gmail later). The OAuth client "Digi Medic Web" exists in
-   Google Cloud project `digi-medic` (consent screen External, **Testing**
-   mode, patient Gmail added as test user) and its Client ID is wired into
-   `config.js` — details in [SETUP-GOOGLE-SIGNIN.md](SETUP-GOOGLE-SIGNIN.md).
-   Clearly-labelled **test entry** as Patient or Doctor remains available
-   as a secondary fallback. Non-allowlisted Gmails are rejected.
+1. **Sign-in with Google — multi-user** — real Google Identity Services
+   flow; **any verified Google account can sign in** (no invite list).
+   First-time users choose **Patient or Doctor** at onboarding; returning
+   users go straight to their dashboard. Each account gets its own
+   workspace (records/trends/meals/consent/audit in localStorage keyed by
+   email), so users sharing a device never see each other's data, and
+   sign-out clears only the session. The seed demo data belongs to the
+   labelled **test entry** only — real accounts start empty plus their
+   onboarding upload. One Google-side step remains for friends to sign in:
+   the OAuth consent screen must be **Published** (it started in Testing
+   mode, where only listed test users pass Google's own gate) — see
+   [SETUP-GOOGLE-SIGNIN.md](SETUP-GOOGLE-SIGNIN.md).
 2. **Mobile navigation** — on phones the sections (Home, Records, Reports,
    **Meals**, Access) live in a fixed bottom tab bar, always visible; the
    🤖 agent button floats above it.
@@ -55,19 +62,20 @@ Or just open `index.html` in a browser.
    this static build): the app says so and offers **manual entry** instead.
    OCR arrives with the Phase 2 backend. The same reading/rejection applies
    to the onboarding upload.
-4. **New-user onboarding** — sign in with a Gmail that has no Digi Medic
+4. **New-user onboarding** — sign in with an account that has no Digi Medic
    profile yet and you land on a one-time setup page before the dashboard:
-   **first name, last name, date of birth (age shown), and a prescription OR
-   test-results upload** (PDF/image; the file is read on upload, non-medical
-   files are rejected, extracted values verified before entering trends). Returning users go straight to the dashboard. No second Gmail
-   handy? Use **“Test as new user (onboarding)”** on the sign-in screen — it
-   simulates a fresh Gmail every time. Profile details can be edited later
-   under **Access & audit → My profile**. Test phase: profile registry lives
-   in browser `localStorage` keyed by email; Phase 2 moves it to a Supabase
-   `profiles` table (RLS) + encrypted object storage for files. Registration
-   stays invite-only for now (allowlist in `config.js`); opening it later =
-   drop the allowlist check in `auth.js` so any verified Gmail signs in and
-   onboards, keeping role assignment server-side.
+   **choose Patient or Doctor, first name, last name, date of birth (age
+   shown), and — for patients — a prescription OR test-results upload**
+   (PDF/image; the file is read on upload, non-medical files are rejected,
+   extracted values verified before entering trends; doctors may skip the
+   upload). Returning users go straight to their dashboard. No second
+   account handy? Use **“Test as new user (onboarding)”** — it simulates a
+   fresh account every time. Profile details can be edited later under
+   **Access & audit → My profile**. Test phase: profiles and per-user
+   workspaces live in browser `localStorage` keyed by email; Phase 2 moves
+   them to Supabase (free tier) `profiles`/workspace tables with RLS +
+   encrypted object storage, which is also what makes the same account work
+   across devices.
 5. **Meals + 📷 meal-photo agent (free for lifetime)** — add a photograph
    of the meal and tap **Identify food & autofill**: an open CLIP vision
    model (`Xenova/clip-vit-base-patch32`, MIT-licensed weights) runs
@@ -102,10 +110,16 @@ Or just open `index.html` in a browser.
    current state (including meals/uploads you add), cite values + dates, and
    admit missing data (try “LDL?”). As Doctor with consent revoked, the agent
    refuses patient-data answers. It never diagnoses or advises doses.
-7. **Access & audit** — revoke doctor access, then sign in as Doctor: the record is
-   blocked. Grant it back and the doctor sees the patient list with
-   attention-needed/stable categorisation (with reasons), historical summary,
-   test results, and prescriptions. Every action lands in the patient-visible audit log.
+7. **Access & audit + doctor multi-patient list** — new patients start with
+   doctor access **off**; grant it under Access & audit and a doctor account
+   can open your record, revoke and it blocks immediately. The doctor's
+   patient list shows everyone who registered as a patient **on this
+   device** plus the seed demo patient, each with attention-needed/stable
+   categorisation (reasons shown) or a 🔒 no-consent lock. Honest limit:
+   patients who registered on other devices appear only once the Phase 2
+   backend (Supabase free tier) connects everyone — the per-user keying and
+   consent model here are already shaped for it. Every action lands in the
+   patient-visible audit log.
 
 ## Architecture
 
@@ -115,13 +129,13 @@ data-layer boundary (`data.js`) where production services slot in.
 
 | Concern | Test build | Production (planned) |
 |---|---|---|
-| Structured values | Browser `localStorage` seed | PostgreSQL (Supabase, Mumbai region) + row-level security |
+| Structured values | Browser `localStorage`, one workspace per user email | PostgreSQL (Supabase, Mumbai region) + row-level security |
 | Report/prescription files | File name only | Encrypted object storage (S3-compatible), signed URLs — never DB blobs |
 | Extraction | `extract.js`: pdf.js text extraction + lab-value parser, rejection of non-medical files, manual-entry fallback | OCR + structured extraction, human verification before trends |
 | Profiles/onboarding | `profile.js` localStorage registry keyed by Gmail | Supabase `profiles` table + RLS; files in encrypted object storage |
 | Meal photo agent | `food-vision.js` in-browser CLIP identification (open weights, free for lifetime, photo stays on device) + `meal-agent.js` nutrition table | Same in-browser model, optionally larger; no paid vision API |
 | Agent | `agent.js` grounded chat responder + `agentSummary()` mock | Grounded agent: tools for exact numbers, RAG over guidelines with citations; no diagnosis/dose changes |
-| Auth | Google sign-in (GIS ID token, allowlist in `config.js`) + test entry; client-side token decode, test-phase only | OIDC (Google/Apple) + passkey/email fallback, invite-only, MFA mandatory for doctor |
+| Auth | Google sign-in (GIS ID token), any verified account, role chosen at onboarding + test entry; client-side token decode, test-phase only | OIDC (Google/Apple) + passkey/email fallback, MFA mandatory for doctor |
 | Authorisation | Consent flag in state | RBAC + consent-grant check on every request + Postgres RLS + audit log |
 | Mobile | Responsive web | Native iOS (Swift/SwiftUI, HealthKit) after web MVP proves out |
 
@@ -135,7 +149,7 @@ data-layer boundary (`data.js`) where production services slot in.
 
 ## Roadmap
 
-1. **Phase 1 (this):** two-user test webpage — patient + doctor test account.
+1. **Phase 1 (this):** multi-user test webpage — any Google account, per-user workspaces in-browser.
 2. **Phase 2:** real backend (Supabase Mumbai), OIDC auth, object storage, OCR
    extraction, multi-patient doctor view with triage sorting.
 3. **Phase 3:** native iOS app.
@@ -153,7 +167,7 @@ data-layer boundary (`data.js`) where production services slot in.
 - `food-vision.js` — in-browser CLIP food identification (free for lifetime, precomputed label embeddings)
 - `extract.js` — document reading: pdf.js text extraction, lab-value parser, non-medical-file rejection
 - `tests.js` — node tests (`node tests.js`)
-- `auth.js` — Google Identity Services sign-in, session, allowlist role mapping
-- `config.js` — Google Client ID (wired) + invite allowlist
+- `auth.js` — Google Identity Services sign-in (any verified account), session
+- `config.js` — Google Client ID (wired); no allowlist — multi-user
 - `SETUP-GOOGLE-SIGNIN.md` — one-time Google OAuth setup steps
 - `PRODUCT-PLAN.md` — full product plan

@@ -6,6 +6,8 @@ const Meal = require("./meal-agent.js");
 const Agent = require("./agent.js");
 const Extract = require("./extract.js");
 const FoodVision = require("./food-vision.js");
+const Auth = require("./auth.js");
+const Data = require("./data.js");
 
 let passed = 0;
 function check(name, fn) { fn(); passed++; console.log("✓", name); }
@@ -246,6 +248,86 @@ check("manual picker auto-expands only on failure / low confidence / needs-confi
   assert.strictEqual(Meal.shouldAutoExpandManual({ status: "failed" }, null), true);
   assert.strictEqual(Meal.shouldAutoExpandManual(null, { needsConfirmation: true }), true);
   assert.strictEqual(Meal.shouldAutoExpandManual({ status: "done", predictions: [{ id: "rice", score: 0.9 }] }, { needsConfirmation: false }), false);
+});
+
+
+/* --- multi-user login: any Google account, role onboarding, isolation --- */
+function mockCredential(claims) {
+  const b64 = o => Buffer.from(JSON.stringify(o)).toString("base64url");
+  return b64({ alg: "none" }) + "." + b64(claims) + ".sig";
+}
+check("any verified Google account signs in — no invite list rejection", () => {
+  const cfg = { GOOGLE_CLIENT_ID: "x" }; // no ALLOWLIST at all
+  for (const email of ["friend.one@gmail.com", "tttiinnnniii@gmail.com", "someone@outlook.com"]) {
+    const r = Auth.sessionFromCredential(
+      mockCredential({ email, email_verified: true, name: "Friend", exp: 9999999999 }), cfg, 1000);
+    assert.strictEqual(r.ok, true, email);
+    assert.strictEqual(r.session.email, email);
+    assert.strictEqual(r.session.role, null); // role chosen at onboarding / from profile
+  }
+  const unverified = Auth.sessionFromCredential(
+    mockCredential({ email: "x@gmail.com", email_verified: false, exp: 9999999999 }), cfg, 1000);
+  assert.strictEqual(unverified.ok, false);
+});
+check("role onboarding: patient needs upload, doctor does not, bad role rejected", () => {
+  const store = memStorage();
+  const patientNoFile = Profile.createProfile("p@gmail.com", "patient",
+    { firstName: "P", lastName: "One", dob: "1990-01-01" }, store, NOW);
+  assert.strictEqual(patientNoFile.ok, false);
+  assert.ok(patientNoFile.errors.file);
+  const doctor = Profile.createProfile("doc@gmail.com", "doctor",
+    { firstName: "D", lastName: "Two", dob: "1985-05-05" }, store, NOW);
+  assert.strictEqual(doctor.ok, true);
+  assert.strictEqual(Profile.getProfile("doc@gmail.com", store).role, "doctor");
+  const bad = Profile.createProfile("z@gmail.com", "admin",
+    { firstName: "Z", lastName: "Z", dob: "1990-01-01", fileName: "t.pdf" }, store, NOW);
+  assert.strictEqual(bad.ok, false);
+  assert.ok(bad.errors.role);
+  assert.deepStrictEqual(Profile.listProfiles(store).map(p => p.email), ["doc@gmail.com"]);
+});
+check("per-user isolation: two users on one device never share data", () => {
+  const store = memStorage();
+  const a = Data.loadState("a@gmail.com", { storage: store, name: "A" });
+  a.meals.push({ id: "mA", name: "A lunch" });
+  a.parameters.find(p => p.id === "hba1c").points.push({ date: "2026-12-01", value: 7.1 });
+  a.consent.doctorAccess = true;
+  Data.saveState(a, "a@gmail.com", store);
+  const b = Data.loadState("b@gmail.com", { storage: store, name: "B" });
+  assert.strictEqual(b.meals.length, 0);
+  assert.strictEqual(b.parameters.find(p => p.id === "hba1c").points.length, 0);
+  assert.strictEqual(b.consent.doctorAccess, false); // new user: doctor access off by default
+  assert.strictEqual(b.nextTest, null);
+  // B writes; A unchanged. Sign-out equivalent (just not loading) deletes nothing.
+  b.meals.push({ id: "mB", name: "B dinner" });
+  Data.saveState(b, "b@gmail.com", store);
+  const aAgain = Data.loadState("A@Gmail.com", { storage: store });
+  assert.deepStrictEqual(aAgain.meals.map(m => m.name), ["A lunch"]);
+  assert.strictEqual(aAgain.consent.doctorAccess, true);
+  // Resetting B leaves A untouched.
+  Data.resetState("b@gmail.com", { storage: store });
+  assert.strictEqual(Data.loadState("b@gmail.com", { storage: store }).meals.length, 0);
+  assert.strictEqual(Data.loadState("a@gmail.com", { storage: store }).meals.length, 1);
+});
+check("seed workspace is test-entry only; real users never inherit seed/legacy data", () => {
+  const store = memStorage();
+  store.setItem("digi-medic-test-v1", JSON.stringify({ patient: { name: "Legacy" }, meals: [{ name: "legacy" }] }));
+  const real = Data.loadState("real@gmail.com", { storage: store });
+  assert.strictEqual(real.meals.length, 0);
+  assert.notStrictEqual(real.patient.name, "Legacy");
+  const seed = Data.loadState(Data.SEED_EMAIL, { seed: true, storage: store });
+  assert.strictEqual(seed.patient.name, "Legacy"); // legacy demo migrates to seed workspace only
+});
+check("returning user: profile + workspace persist, route is dashboard", () => {
+  const store = memStorage();
+  Profile.createProfile("ret@gmail.com", "patient",
+    { firstName: "Re", lastName: "Turn", dob: "1992-02-02", fileName: "rx.pdf" }, store, NOW);
+  const ws = Data.loadState("ret@gmail.com", { storage: store });
+  ws.records.push({ date: "2026-12-23", type: "Lab report", title: "x", detail: "y" });
+  Data.saveState(ws, "ret@gmail.com", store);
+  assert.strictEqual(Profile.routeFor("ret@gmail.com", store), "dashboard");
+  assert.strictEqual(Profile.getProfile("ret@gmail.com", store).role, "patient");
+  assert.strictEqual(Data.loadState("ret@gmail.com", { storage: store }).records.length, 1);
+  assert.strictEqual(Profile.routeFor("brand.new@gmail.com", store), "onboarding");
 });
 
 console.log("\n" + passed + " tests passed");

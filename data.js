@@ -1,14 +1,33 @@
-/* Digi Medic — data layer
-   TEST BUILD: seed data only, stored in browser localStorage.
+/* Digi Medic — data layer (multi-user, test phase).
+   Each signed-in user's workspace (records, trends, meals, consent, audit)
+   is stored separately in browser localStorage, keyed by their email, so
+   multiple users on the same device never see each other's data. The seed
+   workspace belongs to the labelled test entry only; new Google users get
+   their own empty workspace plus whatever they upload at onboarding.
+   SECURITY NOTE: this is still a public-repo, browser-only test build —
+   localStorage is not secure storage. Do not enter real medical data until
+   the Phase 2 backend (Supabase free tier: Postgres + RLS + encrypted
+   object storage) and a private repo are in place. Cross-device sync and
+   a doctor seeing patients who registered on other devices also arrive
+   with that backend; the per-user keying here is the same shape.
    Swap points for production (see README + PRODUCT-PLAN.md):
    - loadState/saveState  -> Supabase Postgres (structured observations) + RLS
    - documents[].storageKey -> encrypted object storage (S3-compatible) signed URLs
    - extract.js readFile()-> OCR + LLM extraction service with human verification
    - agentSummary()       -> grounded agent (tools for numbers, RAG for guidelines)
-   - auth (app.js)        -> OIDC (Google/Apple) + passkey, invite-only, MFA for doctor
+   - auth (app.js)        -> OIDC (Google/Apple) + passkey, MFA for doctor
 */
-(function () {
-  const KEY = "digi-medic-test-v1";
+(function (global) {
+  "use strict";
+  var LEGACY_KEY = "digi-medic-test-v1"; // pre-multi-user shared seed state
+  var USER_PREFIX = "digi-medic-user-v1:";
+  var SEED_EMAIL = "test-patient@digimedic.test";
+
+  function normEmail(email) { return String(email || "").trim().toLowerCase(); }
+  function keyFor(email) { return USER_PREFIX + normEmail(email); }
+  function store(storage) { return storage || global.localStorage; }
+
+
 
   function seed() {
     return {
@@ -51,17 +70,57 @@
     };
   }
 
-  function loadState() {
+  /* A brand-new user's own workspace: empty, no seed values, doctor access
+     OFF until the patient explicitly grants it. */
+  function emptyState(name, age) {
+    return {
+      version: 2,
+      consent: { doctorAccess: false, scope: "Reports, prescriptions, trends, meals", grantedOn: null },
+      patient: { name: name || "New patient", age: age || null, condition: "", doctor: "Not assigned yet" },
+      nextTest: null,
+      parameters: [
+        { id: "glucose", name: "Glucose (fasting)", unit: "mg/dL", refLow: 70, refHigh: 130, points: [] },
+        { id: "hba1c", name: "HbA1c", unit: "%", refLow: 4.0, refHigh: 6.5, points: [] },
+        { id: "bp", name: "Blood pressure (systolic)", unit: "mmHg", refLow: 90, refHigh: 120, points: [] },
+        { id: "ldl", name: "LDL cholesterol", unit: "mg/dL", refLow: 0, refHigh: 100, points: [] }
+      ],
+      records: [], documents: [], prescriptions: [], meals: [], audit: []
+    };
+  }
+
+  /* Load one user's workspace. opts: {seed:boolean, name, age, storage}.
+     Seed workspace (test entry) migrates the legacy shared state so the
+     demo data suro already added survives; real users never inherit it. */
+  function loadState(email, opts) {
+    opts = opts || {};
+    var s = store(opts.storage);
     try {
-      const raw = localStorage.getItem(KEY);
+      var raw = s.getItem(keyFor(email));
       if (raw) return JSON.parse(raw);
-    } catch (e) { /* fall through to seed */ }
-    const s = seed();
-    saveState(s);
+      if (opts.seed) {
+        var legacy = s.getItem(LEGACY_KEY);
+        if (legacy) { var migrated = JSON.parse(legacy); saveState(migrated, email, opts.storage); return migrated; }
+      }
+    } catch (e) { /* fall through to fresh workspace */ }
+    var fresh = opts.seed ? seed() : emptyState(opts.name, opts.age);
+    saveState(fresh, email, opts.storage);
+    return fresh;
+  }
+  function hasState(email, storage) {
+    try { return !!store(storage).getItem(keyFor(email)); } catch (e) { return false; }
+  }
+  function saveState(state, email, storage) {
+    try { store(storage).setItem(keyFor(email), JSON.stringify(state)); } catch (e) {}
+  }
+  function resetState(email, opts) {
+    opts = opts || {};
+    var s = opts.seed ? seed() : emptyState(opts.name, opts.age);
+    saveState(s, email, opts.storage);
     return s;
   }
-  function saveState(s) { try { localStorage.setItem(KEY, JSON.stringify(s)); } catch (e) {} }
-  function resetState() { const s = seed(); saveState(s); return s; }
+  function deleteState(email, storage) {
+    try { store(storage).removeItem(keyFor(email)); } catch (e) {}
+  }
 
   /* Mock agent summary: grounded style. Numbers come from state (exact),
      guidance is general with reference placeholders. No diagnosis, no doses. */
@@ -70,11 +129,11 @@
     const h = state.parameters.find(p => p.id === "hba1c");
     const last = a => a.points[a.points.length - 1];
     const lines = [];
-    if (h.points.length >= 2) lines.push(`HbA1c moved from ${h.points[0].value}% to ${last(h).value}% — direction is improving, still above the ${h.refHigh}% reference top.`);
-    if (g.points.length) lines.push(`Latest fasting glucose is ${last(g).value} mg/dL (${last(g).date}), inside the ${g.refLow}–${g.refHigh} reference band.`);
+    if (h && h.points.length >= 2) lines.push(`HbA1c moved from ${h.points[0].value}% to ${last(h).value}% — direction is improving, still above the ${h.refHigh}% reference top.`);
+    if (g && g.points.length) lines.push(`Latest fasting glucose is ${last(g).value} mg/dL (${last(g).date}), inside the ${g.refLow}–${g.refHigh} reference band.`);
     const peaks = state.meals.filter(m => m.glucoseAfter > 200);
     if (peaks.length) lines.push(`${peaks.length} logged meal(s) peaked above your 200 mg/dL target — post-meal walks and protein-first ordering are commonly recommended strategies [ref: ADA Standards of Care, lifestyle section].`);
-    lines.push(`Next scheduled test: ${state.nextTest.name} on ${state.nextTest.date}.`);
+    lines.push(state.nextTest ? `Next scheduled test: ${state.nextTest.name} on ${state.nextTest.date}.` : "No next test scheduled yet — upload a report to start your trends.");
     return lines;
   }
 
@@ -89,5 +148,9 @@
     return { status: attention ? "Attention needed" : "Stable", reasons: reasons.length ? reasons : ["All measured parameters within reference"] };
   }
 
-  window.DigiMedicData = { loadState, saveState, resetState, agentSummary, triage };
-})();
+  var api = { loadState: loadState, saveState: saveState, resetState: resetState,
+    deleteState: deleteState, hasState: hasState, emptyState: emptyState, seed: seed,
+    agentSummary: agentSummary, triage: triage, keyFor: keyFor, SEED_EMAIL: SEED_EMAIL };
+  global.DigiMedicData = api;
+  if (typeof module !== "undefined" && module.exports) module.exports = api;
+})(typeof window !== "undefined" ? window : globalThis);

@@ -7,18 +7,20 @@
   const MealAgent = window.DigiMedicMealAgent;
   const FoodVision = window.DigiMedicFoodVision;
   const Extract = window.DigiMedicExtract;
-  const Config = window.DigiMedicConfig || { GOOGLE_CLIENT_ID: "", ALLOWLIST: { patient: [], doctor: [] } };
-  let state = D.loadState();
+  const Config = window.DigiMedicConfig || { GOOGLE_CLIENT_ID: "" };
+  let state = null; // currently displayed patient workspace (own, or selected patient for doctor)
+  let stateOwner = null; // email whose workspace `state` is — saves go only there
+  let selectedPatient = null; // doctor: email of patient being viewed
   let session = Auth.loadSession(); // Google session or null
-  let role = session ? session.role : null; // "patient" | "doctor"
+  let identity = session ? { email: session.email } : null; // who is signed in (Google or test)
+  let profile = identity ? Profile.getProfile(identity.email) : null;
+  let role = profile ? profile.role : null; // "patient" | "doctor" | null (onboarding chooses)
   let tab = role === "doctor" ? "patients" : "dashboard";
   let pendingUpload = null; // {fileName, extracted:[...], reportDate, isPrescription}
   let uploadError = "";
   let uploadReading = false;
   let manualEntry = false; // reports tab manual-entry form open
   let signInError = "";
-  let identity = session ? { email: session.email, role: session.role } : null; // who is signed in (Google or test)
-  let profile = identity ? Profile.getProfile(identity.email) : null;
   let onboarding = null; // {fileName, fileKind, extracted, reportDate, isPrescription} — only set for ACCEPTED files
   let onboardingError = "";
   let onboardingReading = false;
@@ -34,10 +36,39 @@
   const app = document.getElementById("app");
   const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
   const today = () => new Date().toISOString().slice(0, 10);
+  function saveCurrent() { if (state && stateOwner) D.saveState(state, stateOwner); }
   function audit(who, action) {
+    if (!state) return;
     state.audit.unshift({ at: new Date().toISOString().slice(0, 16).replace("T", " "), who, action });
-    D.saveState(state);
+    saveCurrent();
   }
+  function openWorkspace(email, opts) { stateOwner = email; state = D.loadState(email, opts); }
+  /* Patients a doctor can see in this test phase: everyone who registered
+     as a patient on this device, plus the seed test patient. Cross-device
+     patients arrive with the Phase 2 backend (Supabase). */
+  function patientList() {
+    const entries = [{ email: D.SEED_EMAIL, seed: true, profile: null }];
+    Profile.listProfiles().filter(pr => pr.role === "patient").forEach(pr => {
+      if (pr.email !== D.SEED_EMAIL) entries.push({ email: pr.email, seed: false, profile: pr });
+    });
+    return entries.map(e => ({ ...e, state: D.loadState(e.email, { seed: e.seed,
+      name: e.profile ? Profile.fullName(e.profile) : undefined,
+      age: e.profile ? Profile.computeAge(e.profile.dob) : undefined }) }));
+  }
+  function enterAsPatient(email, opts) { role = "patient"; tab = "dashboard"; openWorkspace(email, opts); }
+  function enterAsDoctor() {
+    role = "doctor"; tab = "patients";
+    const list = patientList();
+    const first = list.find(x => x.state.consent.doctorAccess) || list[0];
+    selectedPatient = first.email;
+    openWorkspace(first.email, { seed: first.seed });
+  }
+  function enterSignedIn() {
+    // Returning user: role from stored profile.
+    if (profile.role === "doctor") enterAsDoctor();
+    else enterAsPatient(identity.email, { name: Profile.fullName(profile), age: Profile.computeAge(profile.dob) });
+  }
+  if (session && profile) enterSignedIn();
   /* Add user-verified extracted values to trends, creating the parameter
      card first if this is a parameter we have never seen. Values come only
      from the document (or explicit manual entry) — never invented. */
@@ -130,11 +161,11 @@
         <div style="font-size:44px">🩺</div>
         <h1 style="margin:6px 0">Digi Medic</h1>
         <p class="muted">Your medical records, visualised.<br>Patient-owned. Doctor access by consent.</p>
-        <div class="banner">🧪 <strong>Test build — seed data only.</strong> Do not enter real medical data yet.</div>
+        <div class="banner">🧪 <strong>Test build.</strong> Your data stays in this browser, separate per account. Do not enter real medical data yet.</div>
         ${signInError ? `<div class="banner error-banner" role="alert">${esc(signInError)}</div>` : ""}
         <div id="google-signin" class="google-signin"></div>
         ${googleReady
-          ? `<p class="muted small">Sign in with your invited Gmail account. Invite-only: one patient, one doctor.</p>`
+          ? `<p class="muted small">Sign in with any Google account — multiple users welcome. First time here? You choose Patient or Doctor and set up your profile.</p>`
           : `<div class="notice" style="text-align:left"><strong>Google sign-in is built and ready to activate.</strong><br>
              It needs a free Google OAuth Client ID (one-time, ~5 minutes): follow
              <strong>SETUP-GOOGLE-SIGNIN.md</strong> in the repo, paste the Client ID into
@@ -142,43 +173,46 @@
              Until then, use the test entry below.</div>`}
         <p class="muted small">Apple / email-passkey sign-in and doctor MFA arrive with the Phase 2 backend (Supabase Auth).</p>
         <hr class="divider">
-        <p class="muted small"><strong>Test entry</strong> (no account needed, seed data):</p>
+        <p class="muted small"><strong>Test entry</strong> (no account needed, seed demo data):</p>
         <div class="row" style="justify-content:center">
           <button class="btn secondary" id="enter-patient">Enter as Patient (test)</button>
           <button class="btn secondary" id="enter-doctor">Enter as Doctor (test)</button>
           <button class="btn secondary" id="enter-new-user">Test as new user (onboarding)</button>
         </div>
-        <p class="muted small">New Gmail with no Digi Medic profile? After Google sign-in you land on a one-time setup page: first name, last name, date of birth, and a prescription or test-results upload. “Test as new user” simulates that without a second Gmail.</p>
+        <p class="muted small">New here? After Google sign-in you land on a one-time setup page: choose Patient or Doctor, then first name, last name, date of birth, and (patients) a prescription or test-results upload. Each account gets its own separate workspace. “Test as new user” simulates that without a second Gmail.</p>
       </div>
     </div>`;
     document.getElementById("enter-patient").onclick = () => {
-      role = "patient"; tab = "dashboard";
-      identity = { email: "test-patient@digimedic.test", role };
-      profile = Profile.getProfile(identity.email); // returning test patient: straight to dashboard
+      identity = { email: D.SEED_EMAIL, test: true };
+      profile = Profile.getProfile(identity.email);
+      enterAsPatient(D.SEED_EMAIL, { seed: true });
       audit("Patient", "Signed in (test entry)"); render();
     };
     document.getElementById("enter-doctor").onclick = () => {
-      role = "doctor"; tab = "patients";
-      identity = { email: "test-doctor@digimedic.test", role };
+      identity = { email: "test-doctor@digimedic.test", test: true };
       profile = Profile.getProfile(identity.email);
+      enterAsDoctor();
       audit("Doctor (test)", "Signed in (test entry)"); render();
     };
     document.getElementById("enter-new-user").onclick = () => {
-      // Simulate a brand-new Gmail: wipe any earlier simulated profile so
-      // onboarding runs from scratch every time suro tests it.
-      identity = { email: "new.user@digimedic.test", role: "patient" };
+      // Simulate a brand-new Google account: wipe any earlier simulated
+      // profile AND workspace so onboarding runs from scratch every time.
+      identity = { email: "new.user@digimedic.test" };
       Profile.deleteProfile(identity.email);
-      profile = null; role = "patient"; tab = "dashboard"; onboarding = null; onboardingError = "";
-      audit("Patient", "Signed in as simulated new user (test)");
+      D.deleteState(identity.email);
+      profile = null; role = null; state = null; stateOwner = null;
+      onboarding = null; onboardingError = "";
       render();
     };
     if (googleReady) {
       const mount = () => Auth.renderGoogleButton(document.getElementById("google-signin"), Config,
-        s => { session = s; role = s.role; tab = role === "doctor" ? "patients" : "dashboard"; signInError = "";
-               identity = { email: s.email, role: s.role };
-               profile = Profile.getProfile(s.email); // null -> onboarding landing page before dashboard
+        s => { session = s; signInError = "";
+               identity = { email: s.email };
+               profile = Profile.getProfile(s.email); // null -> onboarding (choose Patient/Doctor) before dashboard
                onboarding = null; onboardingError = "";
-               audit(role === "doctor" ? "Doctor" : "Patient", "Signed in with Google (" + s.email + ")"); render(); },
+               if (profile) { enterSignedIn(); audit(role === "doctor" ? "Doctor" : "Patient", "Signed in with Google (" + s.email + ")"); }
+               else { role = null; state = null; stateOwner = null; }
+               render(); },
         msg => { signInError = msg; render(); });
       if (!mount()) { // GIS script may still be loading
         let tries = 0;
@@ -189,19 +223,20 @@
 
   function shell(title, tabs, body) {
     const userChip = session
-      ? `<span class="user-chip">${session.picture ? `<img src="${esc(session.picture)}" alt="" referrerpolicy="no-referrer">` : ""}<span>${esc(session.name)}<br><small>${esc(session.email)} · ${esc(session.role)}</small></span></span>`
-      : `<span class="user-chip"><span>Test entry<br><small>${esc(role)} · seed data</small></span></span>`;
+      ? `<span class="user-chip">${session.picture ? `<img src="${esc(session.picture)}" alt="" referrerpolicy="no-referrer">` : ""}<span>${esc(session.name)}<br><small>${esc(session.email)} · ${esc(role || "")}</small></span></span>`
+      : `<span class="user-chip"><span>Test entry<br><small>${esc(role)} · seed demo</small></span></span>`;
     app.innerHTML = `
-    <header class="topbar"><div><h1>🩺 Digi Medic</h1><div class="sub">${esc(title)} · test build, seed data</div></div>
+    <header class="topbar"><div><h1>🩺 Digi Medic</h1><div class="sub">${esc(title)} · test build</div></div>
       <div class="row">${userChip}<button class="btn secondary" id="signout">Sign out</button></div></header>
     <main class="wrap">
-      <div class="banner">🧪 Test mode — fictional seed data. Not for real medical records yet.</div>
+      <div class="banner">🧪 Test mode — data stays in this browser, separate per account. Not for real medical records yet.</div>
       <nav class="tabs" aria-label="Main">${tabs.map(t => `<button data-tab="${t.id}" class="${tab === t.id ? "active" : ""}" aria-current="${tab === t.id ? "page" : "false"}"><span class="tab-icon" aria-hidden="true">${t.icon || ""}</span><span class="tab-full">${t.label}</span><span class="tab-short">${t.short || t.label}</span></button>`).join("")}</nav>
       ${body}
     </main>`;
     document.getElementById("signout").onclick = () => {
       audit(role === "doctor" ? "Doctor" : "Patient", "Signed out");
       Auth.clearSession(); session = null; role = null; identity = null; profile = null; onboarding = null;
+      state = null; stateOwner = null; selectedPatient = null; // sign-out clears session only, never other users' data
       mealPhoto = null; mealItems = {}; mealAssessment = null; mealVision = null; manualOpen = false; mealSearch = "";
       chatOpen = false; chatMessages = []; render();
     };
@@ -211,13 +246,13 @@
 
   /* ---------- new-user onboarding landing page ---------- */
   function needsOnboarding() {
-    // Google sign-in (or simulated new user) with no profile for that Gmail.
-    // Plain test entry as Patient/Doctor skips onboarding (returning seed user).
-    return !!(identity && !profile && (session || identity.email === "new.user@digimedic.test"));
+    // Any signed-in account with no profile yet (Google or simulated new
+    // user) onboards first. Labelled test entry skips it (seed demo user).
+    return !!(identity && !profile && !identity.test);
   }
 
   function renderOnboarding() {
-    const isDoctor = role === "doctor";
+    const isDoctor = false; // role is chosen on this page (radio below)
     const nameParts = session && session.name ? session.name.trim().split(/\s+/) : [];
     const extracted = onboarding && onboarding.extracted ? onboarding.extracted : [];
     app.innerHTML = `
@@ -225,9 +260,14 @@
       <div class="card">
         <div style="font-size:40px;text-align:center">🩺</div>
         <h1 style="text-align:center;margin:6px 0">Welcome to Digi Medic</h1>
-        <p class="muted" style="text-align:center">First time here${identity ? " with <strong>" + esc(identity.email) + "</strong>" : ""} — one quick setup, then your ${isDoctor ? "doctor" : ""} dashboard.</p>
+        <p class="muted" style="text-align:center">First time here${identity ? " with <strong>" + esc(identity.email) + "</strong>" : ""} — one quick setup, then your dashboard. Your workspace is separate from every other user.</p>
         <div class="banner">🧪 <strong>Test build.</strong> Details and files stay in this browser only (localStorage). Do not enter real medical data yet.</div>
         ${onboardingError ? `<div class="banner error-banner" role="alert">${esc(onboardingError)}</div>` : ""}
+        <label>I am a *</label>
+        <div class="row" role="radiogroup" aria-label="Choose your role">
+          <label style="font-weight:600"><input type="radio" name="ob-role" value="patient" checked style="width:auto"> 🧑 Patient</label>
+          <label style="font-weight:600"><input type="radio" name="ob-role" value="doctor" style="width:auto"> 🩺 Doctor</label>
+        </div>
         <label>First name *</label>
         <input id="ob-first" autocomplete="given-name" value="${esc(nameParts[0] || "")}" placeholder="e.g. Surajit">
         <label>Last name *</label>
@@ -235,7 +275,7 @@
         <label>Date of birth *</label>
         <input id="ob-dob" type="date" max="${today()}">
         <p class="muted small" id="ob-age"></p>
-        <label>${isDoctor ? "Prescription or test results (sample for verification) *" : "Prescription OR test results *"}</label>
+        <label>Prescription OR test results <span class="muted">(required for patients; optional sample for doctors)</span></label>
         <select id="ob-kind"><option>Test report</option><option>Prescription</option></select>
         <input type="file" id="ob-file" accept=".pdf,image/*,.txt">
         <p class="muted small">PDF or image, at least one file. On upload the agent reads the file: text-based PDFs are parsed in your browser and only values actually found in the document are shown for verification. If the file has no medical details it is rejected — nothing is invented. Photos/scanned PDFs can't be read yet (OCR in Phase 2); use manual entry for those.</p>
@@ -256,12 +296,15 @@
         age !== null && age >= 0 ? "Age: " + age + " years" : "";
     };
     const keepTyped = () => ({
+      role: (document.querySelector('input[name="ob-role"]:checked') || {}).value || "patient",
       first: document.getElementById("ob-first").value,
       last: document.getElementById("ob-last").value,
       dob: document.getElementById("ob-dob").value,
       kind: document.getElementById("ob-kind").value
     });
     const restoreTyped = keep => {
+      const radio = document.querySelector('input[name="ob-role"][value="' + keep.role + '"]');
+      if (radio) radio.checked = true;
       document.getElementById("ob-first").value = keep.first;
       document.getElementById("ob-last").value = keep.last;
       document.getElementById("ob-dob").value = keep.dob;
@@ -300,10 +343,11 @@
       renderOnboarding(); restoreTyped(keep);
     };
     document.getElementById("ob-signout").onclick = () => {
-      Auth.clearSession(); session = null; role = null; identity = null; profile = null; onboarding = null; render();
+      Auth.clearSession(); session = null; role = null; identity = null; profile = null; onboarding = null; state = null; stateOwner = null; render();
     };
     document.getElementById("ob-submit").onclick = () => {
       if (onboardingReading) { onboardingError = "Still reading your file — one moment."; return; }
+      const chosenRole = (document.querySelector('input[name="ob-role"]:checked') || {}).value || "patient";
       const manual = onboardingManual ? readManualValues("ob") : [];
       const usingManual = !onboarding && manual.length > 0;
       const input = {
@@ -313,34 +357,42 @@
         fileName: onboarding ? onboarding.fileName : (usingManual ? "manual-entry" : ""),
         fileKind: onboarding ? document.getElementById("ob-kind").value : "Manual entry"
       };
-      if (!onboarding && !usingManual) {
+      if (chosenRole === "patient" && !onboarding && !usingManual) {
         onboardingError = onboardingError ||
           "Upload a prescription or test-results file with medical details, or enter values manually.";
         const keep = keepTyped(); renderOnboarding(); restoreTyped(keep); return;
       }
-      const result = Profile.createProfile(identity.email, role, input);
+      const result = Profile.createProfile(identity.email, chosenRole, input);
       if (!result.ok) {
         onboardingError = Object.values(result.errors).join(" ");
         const keep = keepTyped(); renderOnboarding(); restoreTyped(keep); return;
       }
       profile = result.profile;
-      // Only verified values (read from the file, or explicitly typed) enter trends.
+      role = chosenRole;
+      onboardingError = ""; onboardingManual = false;
+      if (chosenRole === "doctor") {
+        onboarding = null;
+        enterAsDoctor();
+        audit("Doctor", "Completed onboarding profile (" + identity.email + ")");
+        render();
+        return;
+      }
+      // Patient: their own fresh workspace, then only verified values enter it.
+      openWorkspace(identity.email, { name: Profile.fullName(profile), age: result.age });
       const verified = onboarding ? readVerifyFields(onboarding.extracted || [], "ob") : manual;
-      if (role === "patient") addVerifiedValues(verified);
+      addVerifiedValues(verified);
       if (onboarding) {
         state.documents.unshift({ id: "doc" + Date.now(), date: onboarding.reportDate || today(), kind: input.fileKind, name: input.fileName, storageKey: "test/onboarding/" + input.fileName, verified: true });
         state.records.unshift({ date: onboarding.reportDate || today(), type: input.fileKind, title: "Onboarding upload (verified)", detail: input.fileName + (verified.length ? " — " + verified.map(e => e.label + " " + e.value + " " + e.unit).join(", ") : "") });
-      } else {
+      } else if (usingManual) {
         state.records.unshift({ date: today(), type: "Manual entry", title: "Onboarding values (manual entry, verified)", detail: verified.map(e => e.label + " " + e.value + " " + e.unit).join(", ") });
       }
-      if (role === "patient") {
-        state.patient.name = Profile.fullName(profile);
-        state.patient.age = result.age;
-      }
-      audit(role === "doctor" ? "Doctor" : "Patient", "Completed onboarding profile (" + identity.email + ")");
-      D.saveState(state);
-      onboarding = null; onboardingError = ""; onboardingManual = false;
-      tab = role === "doctor" ? "patients" : "dashboard";
+      state.patient.name = Profile.fullName(profile);
+      state.patient.age = result.age;
+      audit("Patient", "Completed onboarding profile (" + identity.email + ")");
+      saveCurrent();
+      onboarding = null;
+      tab = "dashboard";
       render();
     };
   }
@@ -349,8 +401,10 @@
     const summary = D.agentSummary(state);
     return `
     <div class="card"><h2>Namaste, ${esc(profile ? Profile.fullName(profile) : state.patient.name)}</h2>
-      <p class="muted">${esc(state.patient.condition)} · Doctor: ${esc(state.patient.doctor)}</p>
-      <p>📅 <strong>Next test:</strong> ${esc(state.nextTest.name)} on <strong>${esc(state.nextTest.date)}</strong> at ${esc(state.nextTest.lab)}</p></div>
+      <p class="muted">${state.patient.condition ? esc(state.patient.condition) + " · " : ""}Doctor: ${esc(state.patient.doctor)}</p>
+      ${state.nextTest
+        ? `<p>📅 <strong>Next test:</strong> ${esc(state.nextTest.name)} on <strong>${esc(state.nextTest.date)}</strong> at ${esc(state.nextTest.lab)}</p>`
+        : `<p class="muted">📅 No next test scheduled yet. Upload a report in the Reports tab to start your trends.</p>`}</div>
     <div class="grid">${state.parameters.map(trendCard).join("")}</div>
     <div class="card"><h2>🤖 Health summary agent <span class="pill info">mock</span></h2>
       <ul class="list">${summary.map(s => `<li>${esc(s)}</li>`).join("")}</ul>
@@ -483,7 +537,7 @@
     const c = state.consent;
     return `<div class="card"><h2>Doctor access &amp; consent</h2>
       <p>Status: <span class="pill ${c.doctorAccess ? "stable" : "attention"}">${c.doctorAccess ? "Granted" : "Revoked"}</span></p>
-      <p class="muted">Scope: ${esc(c.scope)} · Granted on ${esc(c.grantedOn)}</p>
+      <p class="muted">Scope: ${esc(c.scope)}${c.grantedOn ? " · Granted on " + esc(c.grantedOn) : " · Not granted yet — doctors cannot see your record until you grant access"}</p>
       <p class="muted">You own your data. Revoking takes effect immediately — the doctor view is blocked on the next request.</p>
       ${c.doctorAccess
         ? `<button class="btn danger" id="revoke">Revoke doctor access</button>`
@@ -491,14 +545,15 @@
     <div class="card"><h2>Audit log</h2>
       <ul class="list">${state.audit.map(a => `<li><strong>${esc(a.at)}</strong> · ${esc(a.who)} — ${esc(a.action)}</li>`).join("")}</ul></div>
     ${profile ? `<div class="card"><h2>My profile</h2>
-      <p class="muted">${esc(profile.email)} · Age ${Profile.computeAge(profile.dob)} · Onboarding file: ${esc(profile.document.name)} (${esc(profile.document.kind)})</p>
+      <p class="muted">${esc(profile.email)} · ${esc(profile.role)} · Age ${Profile.computeAge(profile.dob)}${profile.document && profile.document.name ? " · Onboarding file: " + esc(profile.document.name) + " (" + esc(profile.document.kind) + ")" : ""}</p>
       <label>First name</label><input id="pf-first" value="${esc(profile.firstName)}">
       <label>Last name</label><input id="pf-last" value="${esc(profile.lastName)}">
       <label>Date of birth</label><input id="pf-dob" type="date" max="${today()}" value="${esc(profile.dob)}">
       <p class="muted small" id="pf-msg"></p>
       <button class="btn" id="pf-save">Save profile</button></div>` : ""}
     <div class="card"><h2>Test controls</h2>
-      <button class="btn secondary" id="reset">Reset seed data</button></div>`;
+      <button class="btn secondary" id="reset">${stateOwner === D.SEED_EMAIL ? "Reset seed data" : "Reset my workspace"}</button>
+      <p class="muted small">Resets only this account's workspace — other users on this device are untouched.</p></div>`;
   }
 
   function renderPatient() {
@@ -543,7 +598,7 @@
       state.documents.unshift({ id: "doc" + Date.now(), date: pendingUpload.reportDate || today(), kind: pendingUpload.kind, name: pendingUpload.fileName, storageKey: "test/" + pendingUpload.fileName, verified: true });
       state.records.unshift({ date: pendingUpload.reportDate || today(), type: pendingUpload.kind === "Prescription" ? "Prescription" : "Lab report", title: "Uploaded " + pendingUpload.kind.toLowerCase() + " (verified)", detail: verified.length ? verified.map(e => e.label + " " + e.value + " " + e.unit).join(", ") : pendingUpload.fileName });
       audit("Patient", "Uploaded & verified " + pendingUpload.kind.toLowerCase() + ": " + pendingUpload.fileName);
-      pendingUpload = null; uploadError = ""; D.saveState(state); tab = "dashboard"; render();
+      pendingUpload = null; uploadError = ""; saveCurrent(); tab = "dashboard"; render();
     };
     const cancel = document.getElementById("cancel-upload");
     if (cancel) cancel.onclick = () => { pendingUpload = null; render(); };
@@ -556,7 +611,7 @@
       addVerifiedValues(values);
       state.records.unshift({ date: values[0].date, type: "Manual entry", title: "Values entered manually (verified)", detail: values.map(e => e.label + " " + e.value + " " + e.unit).join(", ") });
       audit("Patient", "Added manually entered values");
-      manualEntry = false; uploadError = ""; D.saveState(state); tab = "dashboard"; render();
+      manualEntry = false; uploadError = ""; saveCurrent(); tab = "dashboard"; render();
     };
     const mealPhotoInput = document.getElementById("meal-photo");
     if (mealPhotoInput) mealPhotoInput.onchange = () => {
@@ -690,12 +745,12 @@
       });
       audit("Patient", mealPhoto ? "Logged meal with photo (agent-assessed)" : "Logged meal");
       mealPhoto = null; mealItems = {}; mealAssessment = null; mealVision = null; manualOpen = false; mealSearch = "";
-      D.saveState(state); render();
+      saveCurrent(); render();
     };
     const revoke = document.getElementById("revoke");
-    if (revoke) revoke.onclick = () => { state.consent.doctorAccess = false; audit("Patient", "Revoked doctor access"); D.saveState(state); render(); };
+    if (revoke) revoke.onclick = () => { state.consent.doctorAccess = false; audit("Patient", "Revoked doctor access"); saveCurrent(); render(); };
     const grant = document.getElementById("grant");
-    if (grant) grant.onclick = () => { state.consent.doctorAccess = true; state.consent.grantedOn = today(); audit("Patient", "Granted doctor access"); D.saveState(state); render(); };
+    if (grant) grant.onclick = () => { state.consent.doctorAccess = true; state.consent.grantedOn = today(); audit("Patient", "Granted doctor access"); saveCurrent(); render(); };
     const pfSave = document.getElementById("pf-save");
     if (pfSave) pfSave.onclick = () => {
       const result = Profile.updateProfile(identity.email, {
@@ -709,10 +764,10 @@
       state.patient.name = Profile.fullName(profile);
       state.patient.age = result.age;
       audit("Patient", "Updated profile details");
-      D.saveState(state); render();
+      saveCurrent(); render();
     };
     const reset = document.getElementById("reset");
-    if (reset) reset.onclick = () => { state = D.resetState(); pendingUpload = null; render(); };
+    if (reset) reset.onclick = () => { state = D.resetState(stateOwner, { seed: stateOwner === D.SEED_EMAIL, name: profile ? Profile.fullName(profile) : undefined, age: profile ? Profile.computeAge(profile.dob) : undefined }); pendingUpload = null; render(); };
   }
 
   function renderDoctor() {
@@ -720,19 +775,28 @@
       { id: "patients", label: "Patients", short: "Patients", icon: "🧑‍🤝‍🧑" },
       { id: "record", label: "Patient record", short: "Record", icon: "🗂️" }
     ];
+    const list = patientList();
+    const current = list.find(x => x.email === selectedPatient) || list[0];
+    if (current && stateOwner !== current.email) openWorkspace(current.email, { seed: current.seed });
     let body = "";
-    if (!state.consent.doctorAccess) {
+    if (tab === "patients") {
+      body = `<div class="card"><h2>Patient list (${list.length})</h2>
+        <ul class="list">${list.map(entry => {
+          const s = entry.state;
+          if (!s.consent.doctorAccess) return `<li><strong>${esc(s.patient.name)}</strong>${s.patient.age ? ", " + s.patient.age : ""}${entry.seed ? ' <span class="pill info">seed demo</span>' : ""}
+            <span class="pill attention">🔒 No consent</span><br>
+            <span class="muted">This patient has not granted doctor access, so their record is blocked.</span></li>`;
+          const tr = D.triage(s);
+          return `<li><strong>${esc(s.patient.name)}</strong>${s.patient.age ? ", " + s.patient.age : ""}${s.patient.condition ? " · " + esc(s.patient.condition) : ""}${entry.seed ? ' <span class="pill info">seed demo</span>' : ""}
+            <span class="pill ${tr.status === "Stable" ? "stable" : "attention"}">${tr.status}</span><br>
+            <span class="muted">${tr.reasons.map(esc).join(" · ")}</span><br>
+            <button class="btn secondary" data-open-patient="${esc(entry.email)}" style="margin-top:8px">Open record</button></li>`;
+        }).join("")}</ul>
+        <p class="muted small">Categorisation is rules-based with reasons shown — never a black-box label. Test phase: this list shows patients who registered on this device, plus the seed demo patient. Patients on other devices appear once the Phase 2 backend (Supabase, free tier) connects everyone.</p></div>`;
+    } else if (!current || !current.state.consent.doctorAccess) {
       body = `<div class="card"><h2>🔒 No patient access</h2>
-        <p class="muted">The patient has revoked consent. Under the Digi Medic model, doctor access exists only under an active, patient-granted consent — there is nothing to show here.</p>
-        <p class="muted small">Test tip: sign in as Patient → Access &amp; audit → Grant doctor access, then return.</p></div>`;
-    } else if (tab === "patients") {
-      const t = D.triage(state);
-      body = `<div class="card"><h2>Patient list</h2>
-        <ul class="list"><li><strong>${esc(state.patient.name)}</strong>, ${state.patient.age} · ${esc(state.patient.condition)}
-        <span class="pill ${t.status === "Stable" ? "stable" : "attention"}">${t.status}</span><br>
-        <span class="muted">${t.reasons.map(esc).join(" · ")}</span><br>
-        <button class="btn secondary" id="open-record" style="margin-top:8px">Open record</button></li></ul>
-        <p class="muted small">Categorisation is rules-based with reasons shown — never a black-box label.</p></div>`;
+        <p class="muted">The selected patient has not granted (or has revoked) consent. Under the Digi Medic model, doctor access exists only under an active, patient-granted consent — there is nothing to show here.</p>
+        <p class="muted small">Test tip: sign in as that Patient → Access &amp; audit → Grant doctor access, then return.</p></div>`;
     } else {
       const summary = D.agentSummary(state);
       body = `<div class="card"><h2>Historical summary — ${esc(state.patient.name)}</h2>
@@ -740,20 +804,26 @@
         <p class="muted small">Auto-summary on record open (mock agent). Clinician judgement governs treatment.</p></div>
       <div class="grid">${state.parameters.map(trendCard).join("")}</div>
       <div class="card"><h2>Test results</h2>
-        <ul class="list">${state.documents.filter(d => d.kind === "Test report").map(d => `<li><strong>${esc(d.name)}</strong><br><span class="muted">${esc(d.date)} · ${d.verified ? "Verified values" : "Pending verification"}</span></li>`).join("")}</ul></div>
+        <ul class="list">${state.documents.filter(d => d.kind === "Test report").map(d => `<li><strong>${esc(d.name)}</strong><br><span class="muted">${esc(d.date)} · ${d.verified ? "Verified values" : "Pending verification"}</span></li>`).join("") || '<li class="muted">No test reports yet.</li>'}</ul></div>
       <div class="card"><h2>Prescriptions</h2>
-        <ul class="list">${state.prescriptions.map(rx => `<li><strong>${esc(rx.date)}</strong> · ${esc(rx.doctor)}<br>${rx.items.map(esc).join("<br>")}<br><span class="muted">${esc(rx.note)}</span></li>`).join("")}</ul></div>`;
+        <ul class="list">${state.prescriptions.map(rx => `<li><strong>${esc(rx.date)}</strong> · ${esc(rx.doctor)}<br>${rx.items.map(esc).join("<br>")}<br><span class="muted">${esc(rx.note)}</span></li>`).join("") || '<li class="muted">No prescriptions yet.</li>'}</ul></div>`;
     }
-    shell("Doctor (build-phase test account)", tabs, body);
-    const open = document.getElementById("open-record");
-    if (open) open.onclick = () => { tab = "record"; audit("Doctor (test)", "Opened patient record"); render(); };
+    shell(profile ? "Doctor — " + Profile.fullName(profile) : "Doctor (build-phase test account)", tabs, body);
+    app.querySelectorAll("[data-open-patient]").forEach(b => b.onclick = () => {
+      selectedPatient = b.dataset.openPatient;
+      const entry = patientList().find(x => x.email === selectedPatient);
+      openWorkspace(selectedPatient, { seed: entry && entry.seed });
+      tab = "record";
+      audit("Doctor" + (profile ? " (" + Profile.fullName(profile) + ")" : " (test)"), "Opened patient record");
+      render();
+    });
   }
 
   /* ---------- agent chatbot (bottom-right, all signed-in views) ---------- */
   function renderChat() {
     let root = document.getElementById("chat-root");
     if (!root) { root = document.createElement("div"); root.id = "chat-root"; document.body.appendChild(root); }
-    if (!role || needsOnboarding()) { root.innerHTML = ""; return; }
+    if (!role || !state || needsOnboarding()) { root.innerHTML = ""; return; }
     if (!chatMessages.length) {
       chatMessages.push({ from: "agent", text: "Hi, I'm the Digi Medic test agent. I read the data in this app and answer from it, citing values and dates. Ask me about glucose, HbA1c, meals, peaks, or the next test." });
     }
@@ -793,7 +863,7 @@
   }
 
   function render() {
-    if (!role) { signIn(); renderChat(); return; }
+    if (!identity) { signIn(); renderChat(); return; }
     if (needsOnboarding()) { renderOnboarding(); renderChat(); return; }
     if (role === "patient") renderPatient(); else renderDoctor();
     renderChat();

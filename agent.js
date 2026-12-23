@@ -12,7 +12,7 @@
 (function (global) {
   "use strict";
 
-  var DISCLAIMER = "Test agent on seed data — general information only, not medical advice. Your doctor decides treatment.";
+  var DISCLAIMER = "Test agent on test-phase data — general information only, not medical advice. Your doctor decides treatment.";
 
   function param(state, id) { return state.parameters.find(function (p) { return p.id === id; }); }
   function last(p) { return p.points[p.points.length - 1]; }
@@ -48,7 +48,9 @@
       ? peaks.length + " logged meal(s) peaked above the 200 mg/dL target (" +
         peaks.map(function (m) { return m.name + ", " + m.glucoseAfter + " mg/dL on " + m.date; }).join("; ") + ")."
       : "No logged meal has peaked above the 200 mg/dL target.");
-    lines.push("Next scheduled test: " + state.nextTest.name + " on " + state.nextTest.date + " at " + state.nextTest.lab + ".");
+    lines.push(state.nextTest
+      ? "Next scheduled test: " + state.nextTest.name + " on " + state.nextTest.date + " at " + state.nextTest.lab + "."
+      : "No next test is scheduled yet.");
     return lines.join("\n");
   }
 
@@ -72,7 +74,7 @@
     var q = " " + String(question || "").toLowerCase().trim() + " ";
 
     if (RED_FLAGS.some(function (w) { return q.indexOf(w) !== -1; })) {
-      return "Those symptoms can be serious — please contact your doctor or local emergency services now rather than asking me. I am a test agent on seed data and cannot assess symptoms. " + DISCLAIMER;
+      return "Those symptoms can be serious — please contact your doctor or local emergency services now rather than asking me. I am a test-phase agent and cannot assess symptoms. " + DISCLAIMER;
     }
     if (DOSE_WORDS.some(function (w) { return q.indexOf(w) !== -1; }) || q.indexOf("diagnos") !== -1) {
       return "I can't diagnose or advise on medication or doses — that is your doctor's call. I can summarise your recorded values, trends, meals and upcoming tests from the data in the app. " + DISCLAIMER;
@@ -97,7 +99,9 @@
     if (/(summary|summarise|summarize|overview|how am i|how is the patient|health status)/.test(q)) return summary(state);
     if (/(attention|stable|categor|triage|flag)/.test(q)) return triageText(state);
     if (/(next test|upcoming test|scheduled|appointment)/.test(q)) {
-      return "Next scheduled test: " + state.nextTest.name + " on " + state.nextTest.date + " at " + state.nextTest.lab + ".";
+      return state.nextTest
+        ? "Next scheduled test: " + state.nextTest.name + " on " + state.nextTest.date + " at " + state.nextTest.lab + "."
+        : "No next test is scheduled yet in your Digi Medic workspace.";
     }
     if (/(consent|doctor access|who can see|permission)/.test(q)) {
       return state.consent.doctorAccess
