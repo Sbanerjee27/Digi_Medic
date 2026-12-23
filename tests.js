@@ -219,4 +219,33 @@ check("prescription text counts as medical details with no invented labs", () =>
   assert.strictEqual(r.extracted.length, 0);
 });
 
+/* --- manual-correction picker cleanup: categories, search, auto-expand --- */
+check("every food has a valid category; grouping covers all foods exactly once", () => {
+  for (const f of Meal.FOODS) assert.ok(Meal.CATEGORIES.includes(f.category), f.id);
+  const groups = Meal.groupedFoods("");
+  assert.deepStrictEqual(groups.map(g => g.category), Meal.CATEGORIES);
+  const grouped = groups.flatMap(g => g.foods.map(f => f.id));
+  assert.strictEqual(grouped.length, Meal.FOODS.length);
+  assert.strictEqual(new Set(grouped).size, Meal.FOODS.length);
+});
+check("manual picker search filters by name and category", () => {
+  assert.deepStrictEqual(Meal.searchFoods("paneer").map(f => f.id), ["paneer"]);
+  assert.ok(Meal.searchFoods("JALEBI").some(f => f.id === "jalebi"));
+  const sweets = Meal.groupedFoods("snacks & sweets");
+  assert.strictEqual(sweets.length, 1);
+  assert.ok(sweets[0].foods.some(f => f.id === "nimki"));
+  assert.deepStrictEqual(Meal.groupedFoods("zzz-no-match"), []);
+  assert.strictEqual(Meal.searchFoods("").length, Meal.FOODS.length);
+});
+check("manual picker auto-expands only on failure / low confidence / needs-confirmation", () => {
+  assert.strictEqual(Meal.shouldAutoExpandManual(null, null), false);
+  assert.strictEqual(Meal.shouldAutoExpandManual({ status: "loading" }, null), false);
+  assert.strictEqual(Meal.shouldAutoExpandManual({ status: "done", predictions: [{ id: "jalebi", score: 0.44 }] }, null), false);
+  assert.strictEqual(Meal.shouldAutoExpandManual({ status: "done", predictions: [{ id: "jalebi", score: 0.25 }] }, null), false);
+  assert.strictEqual(Meal.shouldAutoExpandManual({ status: "done", predictions: [{ id: "jalebi", score: 0.18 }] }, null), true);
+  assert.strictEqual(Meal.shouldAutoExpandManual({ status: "failed" }, null), true);
+  assert.strictEqual(Meal.shouldAutoExpandManual(null, { needsConfirmation: true }), true);
+  assert.strictEqual(Meal.shouldAutoExpandManual({ status: "done", predictions: [{ id: "rice", score: 0.9 }] }, { needsConfirmation: false }), false);
+});
+
 console.log("\n" + passed + " tests passed");

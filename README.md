@@ -87,7 +87,13 @@ Or just open `index.html` in a browser.
    saved meals show the thumbnail, identified food + confidence, macros,
    recommendation, and peak flag vs the 200 mg/dL target. If the model
    can't load (offline/old browser), the app says so and falls back to
-   manual item chips — it never fakes an identification. Photos are
+   manual item chips — it never fakes an identification. Manual correction
+   sits behind a collapsed **✏️ Correct manually** toggle (so Meals stays
+   photo → Identify → result → Add meal); expanding it shows selected items
+   pinned on top with portion steppers, a search filter, and all foods as
+   compact chips grouped by category (Staples, Protein, Breakfast, Meals &
+   mains, Vegetables/fruit/dairy, Snacks & sweets). It auto-expands only
+   when identification fails or is low-confidence. Photos are
    downscaled (max 800px JPEG, size-guarded) into browser storage for the
    test build.
 6. **🤖 Agent chatbot (bottom-right, every view)** — tap the floating button

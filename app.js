@@ -27,6 +27,8 @@
   let mealItems = {}; // foodId -> portions (user-confirmed from photo)
   let mealAssessment = null; // MealAgent.assessMeal result (editable autofill)
   let mealVision = null; // {status:"loading"|"done"|"failed", progress, predictions, message}
+  let manualOpen = false; // "Correct manually" picker collapsed by default (chip-wall cleanup)
+  let mealSearch = ""; // manual picker search filter
   let chatOpen = false;
   let chatMessages = []; // {from:"user"|"agent", text}
   const app = document.getElementById("app");
@@ -200,7 +202,7 @@
     document.getElementById("signout").onclick = () => {
       audit(role === "doctor" ? "Doctor" : "Patient", "Signed out");
       Auth.clearSession(); session = null; role = null; identity = null; profile = null; onboarding = null;
-      mealPhoto = null; mealItems = {}; mealAssessment = null; mealVision = null;
+      mealPhoto = null; mealItems = {}; mealAssessment = null; mealVision = null; manualOpen = false; mealSearch = "";
       chatOpen = false; chatMessages = []; render();
     };
     app.querySelectorAll("[data-tab]").forEach(b => b.onclick = () => { tab = b.dataset.tab; render(); });
@@ -387,6 +389,41 @@
       <ul class="list">${state.documents.map(d => `<li><strong>${esc(d.name)}</strong> <span class="pill ${d.verified ? "stable" : "attention"}">${d.verified ? "Verified" : "Pending"}</span><br><span class="muted">${esc(d.date)} · ${esc(d.kind)} · storage key: ${esc(d.storageKey)}</span></li>`).join("")}</ul></div>`;
   }
 
+  /* Manual-correction picker: collapsed by default so the Meals view stays
+     photo -> Identify -> result -> Add meal. Expanding shows selected items
+     pinned on top (portion steppers), a search filter, and all foods grouped
+     by category as compact chips. */
+  function manualPickerHtml(selected) {
+    const pinned = selected.length ? `<div class="selected-foods">
+        <p class="muted small" style="margin:0 0 6px"><strong>Selected</strong> — set portions:</p>
+        ${selected.map(id => { const f = MealAgent.FOODS.find(x => x.id === id); return `<div class="selected-food">
+          <span class="selected-food-name">${esc(f.label)}</span>
+          <span class="stepper">
+            <button type="button" data-step="-0.5" data-step-food="${id}" aria-label="Fewer portions of ${esc(f.label)}">−</button>
+            <span class="stepper-value" aria-label="Portions of ${esc(f.label)}">×${mealItems[id]}</span>
+            <button type="button" data-step="0.5" data-step-food="${id}" aria-label="More portions of ${esc(f.label)}">+</button>
+          </span>
+          <button type="button" class="selected-remove" data-food="${id}" aria-label="Remove ${esc(f.label)}">✕</button>
+        </div>`; }).join("")}
+      </div>` : `<p class="muted small" style="margin:0 0 8px">Nothing selected yet — tap items below.</p>`;
+    const groups = MealAgent.groupedFoods(mealSearch).map(g => `
+      <div class="food-group" data-group="${esc(g.category)}">
+        <h3 class="food-group-title">${esc(g.category)}</h3>
+        <div class="food-chips compact">
+          ${g.foods.map(f => `<span class="food-chip ${mealItems[f.id] ? "selected" : ""}" data-chip="${f.id}" data-search="${esc((f.id + " " + f.label + " " + f.category).toLowerCase())}">
+            <button type="button" data-food="${f.id}" aria-pressed="${mealItems[f.id] ? "true" : "false"}">${mealItems[f.id] ? "✓ " : ""}${esc(f.label)}${mealItems[f.id] ? ` ×${mealItems[f.id]}` : ""}</button>
+          </span>`).join("")}
+        </div>
+      </div>`).join("");
+    return `<div class="manual-picker" id="manual-picker">
+      ${pinned}
+      <label for="meal-food-search">Search foods</label>
+      <input type="search" id="meal-food-search" placeholder="e.g. paneer, dosa, jalebi…" value="${esc(mealSearch)}" autocomplete="off">
+      <div id="food-groups">${groups}</div>
+      <p class="muted small" id="food-no-results" ${groups ? "hidden" : ""}>No foods match “${esc(mealSearch)}”.</p>
+    </div>`;
+  }
+
   function patientMeals() {
     const a = mealAssessment;
     const selected = Object.keys(mealItems).filter(id => mealItems[id] > 0);
@@ -396,22 +433,15 @@
       <input type="file" id="meal-photo" accept="image/*" capture="environment">
       ${mealPhoto ? `<img class="meal-photo-preview" src="${mealPhoto.dataUrl}" alt="Meal photograph preview">
         <p class="muted small">${esc(mealPhoto.fileName)} · stored downscaled in this browser for the test build (Phase 2: encrypted object storage).</p>` : ""}
-      <label>Or correct it manually (tap items, set portions)</label>
-      <div class="food-chips">
-        ${MealAgent.FOODS.map(f => `<span class="food-chip ${mealItems[f.id] ? "selected" : ""}">
-          <button type="button" data-food="${f.id}">${esc(f.label)}</button>
-          ${mealItems[f.id] ? `<input type="number" min="0.5" step="0.5" value="${mealItems[f.id]}" data-portions="${f.id}" aria-label="Portions of ${esc(f.label)}">` : ""}
-        </span>`).join("")}
-      </div>
-      <p class="muted small">Identification runs free, on your phone — an open CLIP vision model in your browser, no paid API, and your photo never leaves the device. First Assess downloads the model (~${FoodVision ? FoodVision.MODEL_DOWNLOAD_MB : 89} MB, one time, then cached; use Wi-Fi). Macros are approximate — edit portions/values if wrong.</p>
       <button class="btn" id="assess-meal" ${mealPhoto && !(mealVision && mealVision.status === "loading") ? "" : "disabled"}>${mealVision && mealVision.status === "loading" ? "🤖 Identifying food…" : "🤖 Identify food &amp; autofill"}</button>
+      <p class="muted small">Identification runs free, on your phone — an open CLIP vision model in your browser, no paid API, and your photo never leaves the device. First Assess downloads the model (~${FoodVision ? FoodVision.MODEL_DOWNLOAD_MB : 89} MB, one time, then cached; use Wi-Fi). Macros are approximate — edit portions/values if wrong.</p>
       ${mealVision && mealVision.status === "loading" ? `<div class="notice" style="margin-top:10px">🤖 ${esc(mealVision.message || "Loading the free in-browser vision model…")}${mealVision.progress ? ` ${mealVision.progress}%` : ""}</div>` : ""}
       ${mealVision && mealVision.status === "failed" ? `<div class="notice" style="margin-top:10px">⚠️ ${esc(mealVision.message)}</div>` : ""}
       ${mealVision && mealVision.status === "done" && mealVision.predictions && mealVision.predictions.length ? `<div class="notice" style="margin-top:10px">
         <strong>Identified: ${esc(MealAgent.FOODS.find(f => f.id === mealVision.predictions[0].id).label)}</strong>
         <span class="pill info">${Math.round(mealVision.predictions[0].score * 100)}% confidence${mealVision.predictions[0].score < 0.25 ? " — low, please check" : ""}</span><br>
         <span class="muted small">Not right? Tap the correct one:</span>
-        <div class="food-chips" style="margin-top:6px">${mealVision.predictions.slice(0, 4).map(p => `<span class="food-chip ${mealItems[p.id] ? "selected" : ""}"><button type="button" data-prediction="${p.id}">${esc(MealAgent.FOODS.find(f => f.id === p.id).label.split(" (")[0])} · ${Math.round(p.score * 100)}%</button></span>`).join("")}</div>
+        <div class="food-chips compact" style="margin-top:6px">${mealVision.predictions.slice(0, 4).map(p => `<span class="food-chip ${mealItems[p.id] ? "selected" : ""}"><button type="button" data-prediction="${p.id}">${esc(MealAgent.FOODS.find(f => f.id === p.id).label.split(" (")[0])} · ${Math.round(p.score * 100)}%</button></span>`).join("")}</div>
       </div>` : ""}
       ${a && a.needsConfirmation ? `<div class="notice" style="margin-top:10px">${esc(a.message)}</div>` : ""}
       ${a && !a.needsConfirmation ? `<div class="notice" style="margin-top:10px">
@@ -425,6 +455,11 @@
         <label>Recommendation ${a.ideal ? "✅" : "⚠️"}</label>
         <textarea id="meal-recommendation" rows="3">${esc(a.recommendation)}</textarea>
       </div>` : ""}
+      <button type="button" class="btn secondary manual-toggle" id="meal-manual-toggle" aria-expanded="${manualOpen ? "true" : "false"}" aria-controls="manual-picker">
+        <span>✏️ Correct manually${selected.length ? ` (${selected.length} selected)` : ""}</span>
+        <span aria-hidden="true">${manualOpen ? "▾" : "▸"}</span>
+      </button>
+      ${manualOpen ? manualPickerHtml(selected) : ""}
     </div>
     <div class="card"><h2>Meal tracker</h2>
       <p class="muted">Log meals with the glucose peak after them — target: peaks below 200 mg/dL.</p>
@@ -542,20 +577,48 @@
           let dataUrl = canvas.toDataURL("image/jpeg", 0.72);
           if (dataUrl.length > 350000) dataUrl = canvas.toDataURL("image/jpeg", 0.5); // size guard
           mealPhoto = { dataUrl, fileName: file.name };
-          mealAssessment = null; mealVision = null;
+          mealAssessment = null; mealVision = null; manualOpen = false; mealSearch = "";
           render();
         };
         img.src = reader.result;
       };
       reader.readAsDataURL(file);
     };
+    const rerenderKeepScroll = () => { const y = window.scrollY; render(); window.scrollTo(0, y); };
+    const mealManualToggle = document.getElementById("meal-manual-toggle");
+    if (mealManualToggle) mealManualToggle.onclick = () => { manualOpen = !manualOpen; rerenderKeepScroll(); };
+    const foodSearch = document.getElementById("meal-food-search");
+    if (foodSearch) foodSearch.oninput = () => {
+      // Filter in place (no re-render) so the search box keeps focus on mobile.
+      mealSearch = foodSearch.value;
+      const q = mealSearch.trim().toLowerCase();
+      let anyVisible = false;
+      app.querySelectorAll(".food-group").forEach(group => {
+        let groupVisible = false;
+        group.querySelectorAll("[data-chip]").forEach(chip => {
+          const show = !q || chip.dataset.search.includes(q);
+          chip.style.display = show ? "" : "none";
+          if (show) groupVisible = true;
+        });
+        group.style.display = groupVisible ? "" : "none";
+        if (groupVisible) anyVisible = true;
+      });
+      const noResults = document.getElementById("food-no-results");
+      if (noResults) {
+        noResults.hidden = anyVisible;
+        noResults.textContent = "No foods match \u201C" + mealSearch + "\u201D.";
+      }
+    };
     app.querySelectorAll("[data-food]").forEach(b => b.onclick = () => {
       const id = b.dataset.food;
       if (mealItems[id]) delete mealItems[id]; else mealItems[id] = 1;
-      render();
+      rerenderKeepScroll();
     });
-    app.querySelectorAll("[data-portions]").forEach(inp => inp.onchange = () => {
-      mealItems[inp.dataset.portions] = Math.max(0.5, parseFloat(inp.value) || 1);
+    app.querySelectorAll("[data-step]").forEach(b => b.onclick = () => {
+      const id = b.dataset.stepFood;
+      const next = Math.min(10, Math.max(0.5, (mealItems[id] || 1) + parseFloat(b.dataset.step)));
+      mealItems[id] = Math.round(next * 2) / 2;
+      rerenderKeepScroll();
     });
     const assessBtn = document.getElementById("assess-meal");
     if (assessBtn) assessBtn.onclick = async () => {
@@ -575,6 +638,7 @@
         const top = predictions[0];
         const food = MealAgent.FOODS.find(f => f.id === top.id);
         mealVision = { status: "done", predictions };
+        if (MealAgent.shouldAutoExpandManual(mealVision, null)) manualOpen = true;
         mealItems = { [top.id]: 1 };
         mealAssessment = MealAgent.assessMeal({
           items: [{ id: top.id, portions: 1 }],
@@ -585,7 +649,8 @@
         // Honest fallback: manual chips, never a fake identification.
         mealVision = { status: "failed", message: "The in-browser vision model couldn't load (offline or unsupported browser), so I can't identify this photo right now. Tap the items you can see below and I'll calculate the macros — or reconnect and tap Identify again." };
         const items = Object.keys(mealItems).map(id => ({ id, portions: mealItems[id] }));
-        mealAssessment = items.length ? MealAgent.assessMeal({ items, userConfirmed: true }) : null;
+        mealAssessment = items.length ? MealAgent.assessMeal({ items, userConfirmed: true }) : MealAgent.assessMeal({ items: [] });
+        if (MealAgent.shouldAutoExpandManual(mealVision, mealAssessment)) manualOpen = true;
       }
       render();
     };
@@ -624,7 +689,7 @@
         recommendation: recEl ? recEl.value.trim() : ""
       });
       audit("Patient", mealPhoto ? "Logged meal with photo (agent-assessed)" : "Logged meal");
-      mealPhoto = null; mealItems = {}; mealAssessment = null; mealVision = null;
+      mealPhoto = null; mealItems = {}; mealAssessment = null; mealVision = null; manualOpen = false; mealSearch = "";
       D.saveState(state); render();
     };
     const revoke = document.getElementById("revoke");

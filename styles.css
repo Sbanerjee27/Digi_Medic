@@ -89,3 +89,29 @@ textarea{font:inherit;padding:11px 12px;border:1px solid var(--line);border-radi
   .grid{grid-template-columns:1fr}
   input,select,textarea{font-size:16px} /* prevents iOS focus zoom */
 }
+
+/* --- Meals "Correct manually" cleanup (23 Dec 2026) ---
+   The 40+ chip wall filled the mobile screen. Manual correction is now a
+   collapsed toggle; expanded it shows selected items pinned with portion
+   steppers, a search filter, and compact chips grouped by category. */
+.manual-toggle{width:100%;display:flex;justify-content:space-between;align-items:center;margin-top:14px;text-align:left}
+.manual-picker{margin-top:12px;border-top:1px solid var(--line);padding-top:12px}
+.selected-foods{background:#eef7f4;border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin-bottom:12px}
+.selected-food{display:flex;align-items:center;gap:8px;padding:5px 0}
+.selected-food-name{flex:1;font-size:14px;font-weight:600;min-width:0}
+.stepper{display:inline-flex;align-items:center;gap:2px;background:#fff;border:1px solid var(--line);border-radius:999px;padding:2px}
+.stepper button{width:32px;height:32px;border:0;border-radius:50%;background:#e8f2ef;color:var(--teal-dark);font-size:17px;font-weight:700;line-height:1}
+.stepper-value{min-width:38px;text-align:center;font-size:14px;font-weight:700}
+.selected-remove{width:32px;height:32px;border:0;border-radius:50%;background:transparent;color:var(--muted);font-size:14px}
+.food-group{margin-bottom:10px}
+.food-group-title{font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin:10px 0 5px}
+.food-chips.compact{gap:5px;margin:0}
+.food-chips.compact .food-chip{padding:1px 2px}
+.food-chips.compact .food-chip button{font-size:12.5px;padding:6px 9px}
+@media(max-width:700px){
+  /* Extra scroll clearance so the chat FAB (above the tab bar) never sits
+     on the last chips/content — everything can scroll clear of it. */
+  .wrap{padding-bottom:calc(160px + env(safe-area-inset-bottom))}
+  .chat-fab{width:50px;height:50px;font-size:23px}
+  .manual-picker{padding-right:2px}
+}

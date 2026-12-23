@@ -21,50 +21,87 @@
   /* Per-portion nutrition estimates for common Indian meals.
      carbs/protein/fat/fibre in grams, calories in kcal. Estimates only. */
   var FOODS = [
-    { id: "rice",    label: "Rice (1 cup cooked)",      carbs: 45, protein: 4,  calories: 240, fat: 1,  fibre: 1 },
-    { id: "roti",    label: "Roti (1)",                 carbs: 15, protein: 3,  calories: 70,  fat: 1,  fibre: 2 },
-    { id: "dal",     label: "Dal (1 cup)",              carbs: 20, protein: 9,  calories: 180, fat: 4,  fibre: 8 },
-    { id: "sabji",   label: "Sabji (1 cup)",            carbs: 10, protein: 3,  calories: 120, fat: 6,  fibre: 4 },
-    { id: "egg",     label: "Egg (1)",                  carbs: 1,  protein: 6,  calories: 70,  fat: 5,  fibre: 0 },
-    { id: "chicken", label: "Chicken (100 g)",          carbs: 0,  protein: 27, calories: 165, fat: 4,  fibre: 0 },
-    { id: "fish",    label: "Fish (100 g)",             carbs: 0,  protein: 22, calories: 140, fat: 5,  fibre: 0 },
-    { id: "paneer",  label: "Paneer (100 g)",           carbs: 3,  protein: 18, calories: 265, fat: 20, fibre: 0 },
-    { id: "curd",    label: "Curd (200 g)",             carbs: 9,  protein: 7,  calories: 120, fat: 6,  fibre: 0 },
-    { id: "milk",    label: "Milk (250 ml)",            carbs: 12, protein: 8,  calories: 150, fat: 8,  fibre: 0 },
-    { id: "chia",    label: "Chia seeds (1 tbsp)",      carbs: 5,  protein: 2,  calories: 60,  fat: 4,  fibre: 4 },
-    { id: "salad",   label: "Salad (1 cup)",            carbs: 5,  protein: 2,  calories: 35,  fat: 0,  fibre: 3 },
-    { id: "oats",    label: "Oats (40 g dry)",          carbs: 27, protein: 5,  calories: 150, fat: 3,  fibre: 4 },
-    { id: "potato",  label: "Potato (1 medium)",        carbs: 26, protein: 3,  calories: 130, fat: 0,  fibre: 3 },
-    { id: "banana",  label: "Banana (1)",               carbs: 27, protein: 1,  calories: 105, fat: 0,  fibre: 3 },
-    { id: "biryani", label: "Biryani (1 plate)",        carbs: 65, protein: 18, calories: 550, fat: 18, fibre: 4 },
-    { id: "bread",   label: "Bread (1 slice)",          carbs: 14, protein: 3,  calories: 80,  fat: 1,  fibre: 1, refined: true },
-    { id: "nimki",   label: "Nimki (30 g)",             carbs: 18, protein: 2,  calories: 150, fat: 8,  fibre: 1, refined: true },
-    { id: "samosa",  label: "Samosa (1)",               carbs: 25, protein: 4,  calories: 260, fat: 15, fibre: 2, refined: true },
-    { id: "sweet-tea", label: "Sweetened tea (1 cup)", carbs: 10, protein: 0,  calories: 50,  fat: 0,  fibre: 0, refined: true, sugary: true },
-    { id: "jalebi",  label: "Jalebi/Imarti (2 pieces)", carbs: 38, protein: 1,  calories: 260, fat: 12, fibre: 0, refined: true, sugary: true },
-    { id: "gulab-jamun", label: "Gulab jamun (2)",      carbs: 36, protein: 3,  calories: 300, fat: 15, fibre: 0, refined: true, sugary: true },
-    { id: "rasgulla", label: "Rasgulla (2)",            carbs: 30, protein: 4,  calories: 180, fat: 2,  fibre: 0, sugary: true },
-    { id: "pakora",  label: "Pakora (100 g)",           carbs: 20, protein: 4,  calories: 280, fat: 18, fibre: 2, refined: true },
-    { id: "dosa",    label: "Dosa (1)",                 carbs: 35, protein: 5,  calories: 220, fat: 6,  fibre: 2 },
-    { id: "idli",    label: "Idli (2)",                 carbs: 30, protein: 4,  calories: 140, fat: 1,  fibre: 1 },
-    { id: "vada",    label: "Vada (2)",                 carbs: 20, protein: 4,  calories: 180, fat: 10, fibre: 2, refined: true },
-    { id: "upma",    label: "Upma (1 cup)",             carbs: 35, protein: 5,  calories: 230, fat: 8,  fibre: 3 },
-    { id: "poha",    label: "Poha (1 cup)",             carbs: 40, protein: 5,  calories: 250, fat: 8,  fibre: 3 },
-    { id: "khichdi", label: "Khichdi (1 plate)",        carbs: 50, protein: 10, calories: 350, fat: 8,  fibre: 6 },
-    { id: "paratha", label: "Paratha (1)",              carbs: 30, protein: 4,  calories: 220, fat: 10, fibre: 2, refined: true },
-    { id: "chole",   label: "Chole (1 cup)",            carbs: 35, protein: 10, calories: 300, fat: 12, fibre: 10 },
-    { id: "rajma",   label: "Rajma (1 cup)",            carbs: 35, protein: 11, calories: 290, fat: 8,  fibre: 11 },
-    { id: "butter-chicken", label: "Butter chicken (1 cup)", carbs: 10, protein: 25, calories: 350, fat: 22, fibre: 2 },
-    { id: "pav-bhaji", label: "Pav bhaji (1 plate)",    carbs: 45, protein: 8,  calories: 400, fat: 18, fibre: 6, refined: true },
-    { id: "momos",   label: "Momos (6)",                carbs: 35, protein: 8,  calories: 280, fat: 8,  fibre: 2 },
-    { id: "noodles", label: "Noodles (1 plate)",        carbs: 55, protein: 9,  calories: 420, fat: 14, fibre: 4, refined: true },
-    { id: "pizza",   label: "Pizza (1 slice)",          carbs: 36, protein: 12, calories: 285, fat: 10, fibre: 2, refined: true },
-    { id: "burger",  label: "Burger (1)",               carbs: 40, protein: 20, calories: 550, fat: 28, fibre: 2, refined: true },
-    { id: "fries",   label: "French fries (medium)",    carbs: 43, protein: 4,  calories: 365, fat: 17, fibre: 4, refined: true },
-    { id: "apple",   label: "Apple (1)",                carbs: 25, protein: 0,  calories: 95,  fat: 0,  fibre: 4 },
-    { id: "cake",    label: "Cake (1 slice)",           carbs: 45, protein: 4,  calories: 350, fat: 16, fibre: 1, refined: true, sugary: true },
-    { id: "ice-cream", label: "Ice cream (1 scoop)",    carbs: 24, protein: 3,  calories: 210, fat: 11, fibre: 0, sugary: true }
+    { id: "rice", label: "Rice (1 cup cooked)", category: "Staples",      carbs: 45, protein: 4,  calories: 240, fat: 1,  fibre: 1 },
+    { id: "roti", label: "Roti (1)", category: "Staples",                 carbs: 15, protein: 3,  calories: 70,  fat: 1,  fibre: 2 },
+    { id: "dal", label: "Dal (1 cup)", category: "Protein",              carbs: 20, protein: 9,  calories: 180, fat: 4,  fibre: 8 },
+    { id: "sabji", label: "Sabji (1 cup)", category: "Vegetables, fruit & dairy",            carbs: 10, protein: 3,  calories: 120, fat: 6,  fibre: 4 },
+    { id: "egg", label: "Egg (1)", category: "Protein",                  carbs: 1,  protein: 6,  calories: 70,  fat: 5,  fibre: 0 },
+    { id: "chicken", label: "Chicken (100 g)", category: "Protein",          carbs: 0,  protein: 27, calories: 165, fat: 4,  fibre: 0 },
+    { id: "fish", label: "Fish (100 g)", category: "Protein",             carbs: 0,  protein: 22, calories: 140, fat: 5,  fibre: 0 },
+    { id: "paneer", label: "Paneer (100 g)", category: "Protein",           carbs: 3,  protein: 18, calories: 265, fat: 20, fibre: 0 },
+    { id: "curd", label: "Curd (200 g)", category: "Vegetables, fruit & dairy",             carbs: 9,  protein: 7,  calories: 120, fat: 6,  fibre: 0 },
+    { id: "milk", label: "Milk (250 ml)", category: "Vegetables, fruit & dairy",            carbs: 12, protein: 8,  calories: 150, fat: 8,  fibre: 0 },
+    { id: "chia", label: "Chia seeds (1 tbsp)", category: "Vegetables, fruit & dairy",      carbs: 5,  protein: 2,  calories: 60,  fat: 4,  fibre: 4 },
+    { id: "salad", label: "Salad (1 cup)", category: "Vegetables, fruit & dairy",            carbs: 5,  protein: 2,  calories: 35,  fat: 0,  fibre: 3 },
+    { id: "oats", label: "Oats (40 g dry)", category: "Breakfast",          carbs: 27, protein: 5,  calories: 150, fat: 3,  fibre: 4 },
+    { id: "potato", label: "Potato (1 medium)", category: "Staples",        carbs: 26, protein: 3,  calories: 130, fat: 0,  fibre: 3 },
+    { id: "banana", label: "Banana (1)", category: "Vegetables, fruit & dairy",               carbs: 27, protein: 1,  calories: 105, fat: 0,  fibre: 3 },
+    { id: "biryani", label: "Biryani (1 plate)", category: "Meals & mains",        carbs: 65, protein: 18, calories: 550, fat: 18, fibre: 4 },
+    { id: "bread", label: "Bread (1 slice)", category: "Staples",          carbs: 14, protein: 3,  calories: 80,  fat: 1,  fibre: 1, refined: true },
+    { id: "nimki", label: "Nimki (30 g)", category: "Snacks & sweets",             carbs: 18, protein: 2,  calories: 150, fat: 8,  fibre: 1, refined: true },
+    { id: "samosa", label: "Samosa (1)", category: "Snacks & sweets",               carbs: 25, protein: 4,  calories: 260, fat: 15, fibre: 2, refined: true },
+    { id: "sweet-tea", label: "Sweetened tea (1 cup)", category: "Snacks & sweets", carbs: 10, protein: 0,  calories: 50,  fat: 0,  fibre: 0, refined: true, sugary: true },
+    { id: "jalebi", label: "Jalebi/Imarti (2 pieces)", category: "Snacks & sweets", carbs: 38, protein: 1,  calories: 260, fat: 12, fibre: 0, refined: true, sugary: true },
+    { id: "gulab-jamun", label: "Gulab jamun (2)", category: "Snacks & sweets",      carbs: 36, protein: 3,  calories: 300, fat: 15, fibre: 0, refined: true, sugary: true },
+    { id: "rasgulla", label: "Rasgulla (2)", category: "Snacks & sweets",            carbs: 30, protein: 4,  calories: 180, fat: 2,  fibre: 0, sugary: true },
+    { id: "pakora", label: "Pakora (100 g)", category: "Snacks & sweets",           carbs: 20, protein: 4,  calories: 280, fat: 18, fibre: 2, refined: true },
+    { id: "dosa", label: "Dosa (1)", category: "Breakfast",                 carbs: 35, protein: 5,  calories: 220, fat: 6,  fibre: 2 },
+    { id: "idli", label: "Idli (2)", category: "Breakfast",                 carbs: 30, protein: 4,  calories: 140, fat: 1,  fibre: 1 },
+    { id: "vada", label: "Vada (2)", category: "Breakfast",                 carbs: 20, protein: 4,  calories: 180, fat: 10, fibre: 2, refined: true },
+    { id: "upma", label: "Upma (1 cup)", category: "Breakfast",             carbs: 35, protein: 5,  calories: 230, fat: 8,  fibre: 3 },
+    { id: "poha", label: "Poha (1 cup)", category: "Breakfast",             carbs: 40, protein: 5,  calories: 250, fat: 8,  fibre: 3 },
+    { id: "khichdi", label: "Khichdi (1 plate)", category: "Meals & mains",        carbs: 50, protein: 10, calories: 350, fat: 8,  fibre: 6 },
+    { id: "paratha", label: "Paratha (1)", category: "Breakfast",              carbs: 30, protein: 4,  calories: 220, fat: 10, fibre: 2, refined: true },
+    { id: "chole", label: "Chole (1 cup)", category: "Protein",            carbs: 35, protein: 10, calories: 300, fat: 12, fibre: 10 },
+    { id: "rajma", label: "Rajma (1 cup)", category: "Protein",            carbs: 35, protein: 11, calories: 290, fat: 8,  fibre: 11 },
+    { id: "butter-chicken", label: "Butter chicken (1 cup)", category: "Meals & mains", carbs: 10, protein: 25, calories: 350, fat: 22, fibre: 2 },
+    { id: "pav-bhaji", label: "Pav bhaji (1 plate)", category: "Meals & mains",    carbs: 45, protein: 8,  calories: 400, fat: 18, fibre: 6, refined: true },
+    { id: "momos", label: "Momos (6)", category: "Meals & mains",                carbs: 35, protein: 8,  calories: 280, fat: 8,  fibre: 2 },
+    { id: "noodles", label: "Noodles (1 plate)", category: "Meals & mains",        carbs: 55, protein: 9,  calories: 420, fat: 14, fibre: 4, refined: true },
+    { id: "pizza", label: "Pizza (1 slice)", category: "Meals & mains",          carbs: 36, protein: 12, calories: 285, fat: 10, fibre: 2, refined: true },
+    { id: "burger", label: "Burger (1)", category: "Meals & mains",               carbs: 40, protein: 20, calories: 550, fat: 28, fibre: 2, refined: true },
+    { id: "fries", label: "French fries (medium)", category: "Snacks & sweets",    carbs: 43, protein: 4,  calories: 365, fat: 17, fibre: 4, refined: true },
+    { id: "apple", label: "Apple (1)", category: "Vegetables, fruit & dairy",                carbs: 25, protein: 0,  calories: 95,  fat: 0,  fibre: 4 },
+    { id: "cake", label: "Cake (1 slice)", category: "Snacks & sweets",           carbs: 45, protein: 4,  calories: 350, fat: 16, fibre: 1, refined: true, sugary: true },
+    { id: "ice-cream", label: "Ice cream (1 scoop)", category: "Snacks & sweets",    carbs: 24, protein: 3,  calories: 210, fat: 11, fibre: 0, sugary: true }
   ];
+
+  /* Manual-correction picker organisation (23 Dec 2026 cleanup): the 40+
+     chips used to fill the whole mobile screen. They now sit behind a
+     collapsed "Correct manually" toggle, grouped by category with search.
+     All foods remain available; nothing is hidden from the picker. */
+  var CATEGORIES = ["Staples", "Protein", "Breakfast", "Meals & mains",
+    "Vegetables, fruit & dairy", "Snacks & sweets"];
+
+  function searchFoods(query) {
+    var q = String(query || "").trim().toLowerCase();
+    if (!q) return FOODS.slice();
+    return FOODS.filter(function (f) {
+      return (f.id + " " + f.label + " " + f.category).toLowerCase().indexOf(q) !== -1;
+    });
+  }
+
+  /* [{category, foods:[...]}] in display order, empty groups omitted. */
+  function groupedFoods(query) {
+    var matches = searchFoods(query);
+    return CATEGORIES.map(function (category) {
+      return { category: category, foods: matches.filter(function (f) { return f.category === category; }) };
+    }).filter(function (g) { return g.foods.length; });
+  }
+
+  /* The manual picker stays collapsed by default; it auto-expands only
+     when the agent needs the user's help: identification failed, came back
+     low-confidence (<25%, matching the "low, please check" label), or the
+     assessment needs confirmation. */
+  function shouldAutoExpandManual(vision, assessment) {
+    if (assessment && assessment.needsConfirmation) return true;
+    if (!vision) return false;
+    if (vision.status === "failed") return true;
+    if (vision.status === "done" && vision.predictions && vision.predictions.length &&
+        vision.predictions[0].score < 0.25) return true;
+    return false;
+  }
+
   var BY_ID = {};
   FOODS.forEach(function (f) { BY_ID[f.id] = f; });
 
@@ -187,6 +224,10 @@
 
   var api = {
     FOODS: FOODS,
+    CATEGORIES: CATEGORIES,
+    searchFoods: searchFoods,
+    groupedFoods: groupedFoods,
+    shouldAutoExpandManual: shouldAutoExpandManual,
     itemsFromFilename: itemsFromFilename,
     estimateMacros: estimateMacros,
     carbLevel: carbLevel,
