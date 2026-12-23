@@ -1,0 +1,123 @@
+# Digi Medic — End-to-End Test Results
+
+**Date:** 23 December 2026, ~3:05 pm IST
+**App:** https://sbanerjee27.github.io/Digi_Medic/
+**Repo:** https://github.com/Sbanerjee27/Digi_Medic (`main`, delete/edit commit `fe52ecf`)
+**Requested by:** suro — "Can u test everything end to end and store test results for me to review"
+
+## Summary
+
+| Suite | Result |
+|---|---|
+| Unit tests (`node tests.js`) | ✅ 46 / 46 passed |
+| E2E scenario tests (`node e2e-tests.js`) | ✅ 22 / 22 passed |
+| Live Pages asset checks | ✅ 14 / 14 HTTP 200 |
+| Sample PDF fixtures through parser | ✅ 2 / 2 correct |
+| **Total automated** | **✅ 84 / 84 passed, 0 failed** |
+| Manual/device checks | ⏳ 8 listed below (need a real phone/browser — not faked) |
+
+How to re-run: `node tests.js && node e2e-tests.js` in the repo root.
+E2E scenarios simulate full user journeys through the same modules the
+browser UI calls (profile, data, extract, extract-qa, meal-agent,
+food-vision, agent, auth), plus static checks of the mobile UI wiring.
+All test data is fictional/anonymised — no personal medical data.
+
+## E2E scenarios
+
+| Area | Scenario | Result |
+|---|---|---|
+| Onboarding | new patient: profile created, empty workspace, doctor access off | ✅ PASS |
+| Onboarding | patient without upload/manual values is blocked; doctor may skip upload | ✅ PASS |
+| Onboarding | returning user routes straight to dashboard with data intact | ✅ PASS |
+| Report upload | lab report journey: extract -> verify values -> trends + document + record | ✅ PASS |
+| Report upload | B12/range regression: interpretation prose never populates values | ✅ PASS |
+| Report upload | wrong file rejected with exact message, nothing recorded | ✅ PASS |
+| Report upload | date parsing: report formats incl. 02/Nov/2026, day-first | ✅ PASS |
+| Report upload | second-reader validation: agreement, disagreement flag, hallucination rejected | ✅ PASS |
+| Manual entry | manual values enter trends only as typed, labelled manual | ✅ PASS |
+| Trends | point-count behaviour data: 0 empty, 1 single, 2 delta, 3+ trend | ✅ PASS |
+| Multi-user | two patients + seed on one device stay isolated | ✅ PASS |
+| Doctor/consent | doctor blocked without consent; chatbot refuses; grant opens; revoke closes | ✅ PASS |
+| Doctor/consent | patient list source: registered patients only, doctor profile excluded | ✅ PASS |
+| Meals | jalebi pattern: vision scoring ranks jalebi first, macros + sugary recommendation | ✅ PASS |
+| Meals | manual correction: grouped categories, search, auto-expand rules | ✅ PASS |
+| Meals | balanced vs high-carb meals; chatbot reports macros/recommendation | ✅ PASS |
+| Delete/edit | wrong values removed: reading delete + document delete with linked readings | ✅ PASS |
+| Delete/edit | edit reading value/date; doctor read-only for all delete/edit | ✅ PASS |
+| Sign-in | any verified Google account accepted; unverified/expired rejected | ✅ PASS |
+| Mobile/UI | bottom tab bar with Meals, chat FAB above it, safe-area padding | ✅ PASS |
+| Mobile/UI | delete/edit UI present for patient, absent for doctor; confirm modal names item | ✅ PASS |
+| Privacy/assets | privacy page + index asset wiring present | ✅ PASS |
+
+## Evidence highlights
+
+- **B12/range regression:** anonymised Healthians-style report extracts
+  HbA1c 5.4% and fasting glucose 91.2 mg/dL from the result-table rows —
+  not 12 (from "vitamin B12") and not 100 (from the impaired-fasting
+  reference range). Report date 02/Nov/2026 parsed correctly.
+- **Wrong file:** invoice fixture rejected with "The file uploaded
+  doesn't have medical details…" and zero values recorded. Sample lab
+  fixture extracts HbA1c 7.6%, fasting 142 mg/dL, BP 126 mmHg,
+  LDL 118 mg/dL, dated 2026-12-03.
+- **Second reader:** extraction-model answers are validated (verbatim
+  value, plausible range); a hallucinated 9.9% and a B12 "12" are
+  rejected; disagreement with the parser is flagged, parser value kept.
+- **Meals:** jalebi pattern ranks jalebi first in vision scoring;
+  macros 38 g carbs / 1 g protein / 260 kcal with sugary-item
+  recommendation, no dose advice. Manual correction is collapsed by
+  default (no chip wall), grouped + searchable, auto-expands only on
+  identification failure/low confidence.
+- **Consent:** doctor chatbot refuses patient values without consent,
+  answers after grant, refuses again after revoke. Doctor delete/edit
+  attempts are refused in the data layer for readings, documents,
+  prescriptions and records.
+- **Delete/edit:** wrong reading deleted from trends/summary/chatbot;
+  document deletion with the checkbox removes its extracted readings
+  and history entry; every delete/edit lands in the patient's audit log.
+- **Isolation:** two patients + seed workspace on one device never share
+  data; seed data deletable and restored by reset.
+- **Live site:** `/`, `index.html`, `styles.css`, `config.js`, `data.js`,
+  `auth.js`, `profile.js`, `agent.js`, `meal-agent.js`, `food-vision.js`,
+  `extract.js`, `extract-qa.js`, `app.js`, `privacy.html` all returned
+  HTTP 200 from GitHub Pages; live `app.js` is byte-identical to the repo.
+
+## Known limits (honest)
+
+- Test build: data lives in each browser's localStorage, per account.
+  Cross-device sync and a doctor seeing patients registered on other
+  devices need the Phase 2 backend (Supabase free tier). Repo is public;
+  do not enter real medical data yet.
+- Report reading works on text-based PDFs. Scanned PDFs/photos need OCR
+  (Phase 2) and currently route to manual entry — values are never invented.
+- Meal identification and the extraction second reader download open
+  models on first use (~89 MB / ~66 MB, then cached), free for lifetime,
+  running in-browser. Macros are approximate estimates, editable.
+- Chatbot/summary are grounded rules over app data, not a general LLM;
+  no diagnosis or medication-dose advice by design.
+
+## Manual / device checks still needed (suro + friend)
+
+1. **Google sign-in (new Gmail):** open the Pages link in a fresh browser
+   profile → Sign in with Google → onboarding (Patient, name, DOB,
+   upload) → own empty dashboard. If Google shows "unverified app":
+   Advanced → Go to Digi Medic.
+2. **Returning sign-in:** sign out, sign back in with the same Gmail →
+   straight to dashboard, data intact.
+3. **Friend removes wrong values:** Dashboard → HbA1c card → 🗑️ Delete
+   on the wrong reading (confirm names it), same for fasting glucose;
+   or Reports → delete the report document with "Also delete the
+   reading(s) extracted from this file" ticked. Then re-upload the
+   report and check HbA1c/fasting match the table with the report date.
+4. **Meal photo on iPhone:** Meals (bottom bar) → jalebi photo →
+   Identify food & autofill (Wi-Fi first time, ~89 MB) → expect
+   Jalebi/Imarti with confidence, macros, recommendation.
+5. **Second reader on phone:** upload a text lab PDF → verify screen →
+   🤖 Second reader (~66 MB first time) → agreement/disagreement flags.
+6. **Mobile layout:** bottom tab bar shows Home/Records/Reports/Meals/
+   Access; Meals reachable; manual correction collapsed; delete modal
+   and chat button don't overlap the tab bar.
+7. **Doctor flow on one device:** register a second account as Doctor,
+   confirm patient shows 🔒 until the patient grants access in
+   Access & audit; doctor sees no delete/edit buttons.
+8. **Wrong-file upload on phone:** upload a non-medical PDF/photo →
+   "The file uploaded doesn't have medical details…" and nothing added.

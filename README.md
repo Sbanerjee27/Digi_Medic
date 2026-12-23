@@ -193,7 +193,9 @@ data-layer boundary (`data.js`) where production services slot in.
 - `meal-agent.js` — meal assessment: nutrition table, macros, recommendation
 - `food-vision.js` — in-browser CLIP food identification (free for lifetime, precomputed label embeddings)
 - `extract.js` — document reading: pdf.js text extraction, lab-value parser, non-medical-file rejection
-- `tests.js` — node tests (`node tests.js`)
+- `tests.js` — node unit tests (`node tests.js`)
+- `e2e-tests.js` — end-to-end scenario tests (`node e2e-tests.js`)
+- `TEST-RESULTS-2026-12-23.md` — stored E2E test results for review
 - `auth.js` — Google Identity Services sign-in (any verified account), session
 - `config.js` — Google Client ID (wired); no allowlist — multi-user
 - `SETUP-GOOGLE-SIGNIN.md` — one-time Google OAuth setup steps
