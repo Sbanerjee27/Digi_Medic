@@ -44,14 +44,40 @@ Or just open `index.html` in a browser.
 3. **Reports & upload** — upload any PDF/image; mock-extracted values appear for
    **verification** and only enter trends after you confirm. (File names containing
    `lipid` or `bp` extract different parameters.)
-4. **Meals** — log a meal with its glucose peak; peaks above 200 mg/dL are flagged.
-5. **🤖 Agent chatbot (bottom-right, every view)** — tap the floating button
+4. **New-user onboarding** — sign in with a Gmail that has no Digi Medic
+   profile yet and you land on a one-time setup page before the dashboard:
+   **first name, last name, date of birth (age shown), and a prescription OR
+   test-results upload** (PDF/image; extracted values verified before entering
+   trends). Returning users go straight to the dashboard. No second Gmail
+   handy? Use **“Test as new user (onboarding)”** on the sign-in screen — it
+   simulates a fresh Gmail every time. Profile details can be edited later
+   under **Access & audit → My profile**. Test phase: profile registry lives
+   in browser `localStorage` keyed by email; Phase 2 moves it to a Supabase
+   `profiles` table (RLS) + encrypted object storage for files. Registration
+   stays invite-only for now (allowlist in `config.js`); opening it later =
+   drop the allowlist check in `auth.js` so any verified Gmail signs in and
+   onboards, keeping role assignment server-side.
+5. **Meals + 📷 meal-photo agent** — add a photograph of the meal, confirm the
+   items you see (quick chips + portions; filename hints pre-select), tap
+   **Assess meal & autofill**: the agent fills carbs/protein/calories/fat/fibre
+   and writes a **recommendation** when the meal is not ideal (high carb load,
+   low protein/fibre, refined items like nimki) — practical portion/pairing/
+   walk/swap advice, never insulin or dose advice. Every autofilled value is
+   editable before saving; saved meals show the photo thumbnail, macros,
+   recommendation, and peak flag vs the 200 mg/dL target. Honest limit: this
+   static site has no vision-model backend/API key, so the agent calculates
+   from your confirmed items + a built-in Indian-food nutrition table and
+   labels estimates + confidence — it never fakes recognising food from
+   pixels. Phase 2 plugs a vision model into the same autofill contract
+   (`POST /meal-assessments`, see `meal-agent.js`). Photos are downscaled
+   (max 800px JPEG, size-guarded) into browser storage for the test build.
+6. **🤖 Agent chatbot (bottom-right, every view)** — tap the floating button
    and ask about the app's data: “Latest HbA1c?”, “Any peaks above 200?”,
    “When is my next test?”, “Give me a summary.” Answers are grounded in
    current state (including meals/uploads you add), cite values + dates, and
    admit missing data (try “LDL?”). As Doctor with consent revoked, the agent
    refuses patient-data answers. It never diagnoses or advises doses.
-6. **Access & audit** — revoke doctor access, then sign in as Doctor: the record is
+7. **Access & audit** — revoke doctor access, then sign in as Doctor: the record is
    blocked. Grant it back and the doctor sees the patient list with
    attention-needed/stable categorisation (with reasons), historical summary,
    test results, and prescriptions. Every action lands in the patient-visible audit log.
@@ -67,6 +93,8 @@ data-layer boundary (`data.js`) where production services slot in.
 | Structured values | Browser `localStorage` seed | PostgreSQL (Supabase, Mumbai region) + row-level security |
 | Report/prescription files | File name only | Encrypted object storage (S3-compatible), signed URLs — never DB blobs |
 | Extraction | `mockExtract()` | OCR + structured extraction, human verification before trends |
+| Profiles/onboarding | `profile.js` localStorage registry keyed by Gmail | Supabase `profiles` table + RLS; files in encrypted object storage |
+| Meal photo agent | `meal-agent.js` confirmed-items estimator + nutrition table | Vision LLM assessment endpoint feeding the same editable autofill |
 | Agent | `agent.js` grounded chat responder + `agentSummary()` mock | Grounded agent: tools for exact numbers, RAG over guidelines with citations; no diagnosis/dose changes |
 | Auth | Google sign-in (GIS ID token, allowlist in `config.js`) + test entry; client-side token decode, test-phase only | OIDC (Google/Apple) + passkey/email fallback, invite-only, MFA mandatory for doctor |
 | Authorisation | Consent flag in state | RBAC + consent-grant check on every request + Postgres RLS + audit log |
@@ -95,6 +123,9 @@ data-layer boundary (`data.js`) where production services slot in.
 - `data.js` — data layer + seed data + mock extraction/agent/triage (swap points documented)
 - `app.js` — patient & doctor UI + agent chat widget
 - `agent.js` — grounded chatbot responder (reads current state, consent-aware)
+- `profile.js` — new-user onboarding: profile registry, validation, routing
+- `meal-agent.js` — meal-photo assessment: nutrition table, macros, recommendation
+- `tests.js` — node tests (`node tests.js`)
 - `auth.js` — Google Identity Services sign-in, session, allowlist role mapping
 - `config.js` — Google Client ID (wired) + invite allowlist
 - `SETUP-GOOGLE-SIGNIN.md` — one-time Google OAuth setup steps

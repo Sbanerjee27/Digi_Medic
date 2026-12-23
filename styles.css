@@ -47,3 +47,12 @@ svg.chart{width:100%;height:auto;display:block}
 .chat-form .btn{min-height:44px;padding:10px 16px}
 .chat-disclaimer{margin:0;padding:0 14px 10px;font-size:11px;color:var(--muted);background:#fff}
 @media(max-width:560px){.user-chip span{display:none}.user-chip img{display:block}}
+textarea{font:inherit;padding:11px 12px;border:1px solid var(--line);border-radius:10px;width:100%;margin:4px 0 10px;background:#fff;resize:vertical}
+.meal-photo-preview{width:100%;max-height:320px;object-fit:cover;border-radius:12px;margin:6px 0}
+.meal-thumb{width:72px;height:72px;object-fit:cover;border-radius:10px;float:right;margin:0 0 6px 10px}
+.meal-rec{font-size:13px;color:var(--teal-dark)}
+.food-chips{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 10px}
+.food-chip{display:inline-flex;align-items:center;gap:4px;border:1px solid var(--line);border-radius:999px;padding:3px 6px 3px 3px;background:#fff}
+.food-chip button{border:0;background:transparent;font-size:13px;font-weight:600;color:var(--ink);padding:5px 8px}
+.food-chip.selected{background:#e8f2ef;border-color:var(--teal)}
+.food-chip input{width:56px;margin:0;padding:5px 7px;border-radius:999px}

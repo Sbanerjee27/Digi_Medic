@@ -112,11 +112,22 @@
         peaks.map(function (m) { return m.name + " — " + m.glucoseAfter + " mg/dL on " + m.date; }).join("; ") +
         ". Post-meal walks and protein/fibre before carbs are commonly recommended ways to flatten peaks [ref: ADA Standards of Care, lifestyle section].";
     }
-    if (/(meal|\bate\b|food|lunch|dinner|breakfast|snack)/.test(q)) {
-      if (!state.meals.length) return "No meals are logged yet. Add one in the Meals tab and I can report it back with its glucose peak.";
+    if (/(macro|protein|carb|calorie|recommend)/.test(q)) {
+      var withMacros = state.meals.filter(function (m) { return m.macros; });
+      if (!withMacros.length) return "No meal has macro estimates yet. Add a meal photo in the Meals tab, confirm the items, and the meal agent will autofill carbs/protein and a recommendation.";
+      return "Meal macros & recommendations (estimates, editable before saving):\n" + withMacros.map(function (m) {
+        return "• " + m.date + " — " + m.name + (m.photo ? " 📷" : "") + ": ~" + m.macros.carbs + " g carbs, ~" + m.macros.protein +
+          " g protein, ~" + m.macros.calories + " kcal" +
+          (m.recommendation ? "\n  Recommendation: " + m.recommendation : "");
+      }).join("\n");
+    }
+    if (/(meal|\bate\b|food|lunch|dinner|breakfast|snack|photo)/.test(q)) {
+      if (!state.meals.length) return "No meals are logged yet. Add one in the Meals tab — with a photo if you like — and I can report it back with macros, recommendation and glucose peak.";
       return "Meals logged (" + state.meals.length + "):\n" + state.meals.map(function (m) {
-        return "• " + m.date + " — " + m.name + " (carbs: " + m.carbs + ")" +
-          (m.glucoseAfter ? ", peak " + m.glucoseAfter + " mg/dL" + (m.glucoseAfter > 200 ? " ⚠️ above 200" : " ✅ within target") : ", no peak recorded");
+        return "• " + m.date + " — " + m.name + (m.photo ? " 📷 photo" : "") + " (carbs: " + m.carbs +
+          (m.macros ? ", ~" + m.macros.carbs + " g carbs / ~" + m.macros.protein + " g protein" : "") + ")" +
+          (m.glucoseAfter ? ", peak " + m.glucoseAfter + " mg/dL" + (m.glucoseAfter > 200 ? " ⚠️ above 200" : " ✅ within target") : ", no peak recorded") +
+          (m.recommendation ? "\n  Recommendation: " + m.recommendation : "");
       }).join("\n");
     }
     if (/(prescription|medicine|medication)/.test(q)) {
@@ -155,7 +166,7 @@
 
   function suggestions(role, state) {
     if (role === "doctor" && !state.consent.doctorAccess) return ["Why can't you answer?", "What is the consent status?"];
-    var base = ["Give me a summary", "Latest HbA1c?", "Any peaks above 200?", "When is my next test?", "What meals are logged?"];
+    var base = ["Give me a summary", "Latest HbA1c?", "Any peaks above 200?", "When is my next test?", "What meals are logged?", "Meal macros and recommendations?"];
     if (role === "doctor") base.splice(1, 0, "Why attention needed?");
     return base;
   }

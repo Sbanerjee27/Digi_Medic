@@ -3,6 +3,8 @@
   const D = window.DigiMedicData;
   const Auth = window.DigiMedicAuth;
   const Agent = window.DigiMedicAgent;
+  const Profile = window.DigiMedicProfile;
+  const MealAgent = window.DigiMedicMealAgent;
   const Config = window.DigiMedicConfig || { GOOGLE_CLIENT_ID: "", ALLOWLIST: { patient: [], doctor: [] } };
   let state = D.loadState();
   let session = Auth.loadSession(); // Google session or null
@@ -10,6 +12,13 @@
   let tab = role === "doctor" ? "patients" : "dashboard";
   let pendingUpload = null; // {fileName, extracted:[...]}
   let signInError = "";
+  let identity = session ? { email: session.email, role: session.role } : null; // who is signed in (Google or test)
+  let profile = identity ? Profile.getProfile(identity.email) : null;
+  let onboarding = null; // {fileName, fileKind, extracted} while completing first-time setup
+  let onboardingError = "";
+  let mealPhoto = null; // {dataUrl, fileName}
+  let mealItems = {}; // foodId -> portions (user-confirmed from photo)
+  let mealAssessment = null; // MealAgent.assessMeal result (editable autofill)
   let chatOpen = false;
   let chatMessages = []; // {from:"user"|"agent", text}
   const app = document.getElementById("app");
@@ -76,14 +85,38 @@
         <div class="row" style="justify-content:center">
           <button class="btn secondary" id="enter-patient">Enter as Patient (test)</button>
           <button class="btn secondary" id="enter-doctor">Enter as Doctor (test)</button>
+          <button class="btn secondary" id="enter-new-user">Test as new user (onboarding)</button>
         </div>
+        <p class="muted small">New Gmail with no Digi Medic profile? After Google sign-in you land on a one-time setup page: first name, last name, date of birth, and a prescription or test-results upload. “Test as new user” simulates that without a second Gmail.</p>
       </div>
     </div>`;
-    document.getElementById("enter-patient").onclick = () => { role = "patient"; tab = "dashboard"; audit("Patient", "Signed in (test entry)"); render(); };
-    document.getElementById("enter-doctor").onclick = () => { role = "doctor"; tab = "patients"; audit("Doctor (test)", "Signed in (test entry)"); render(); };
+    document.getElementById("enter-patient").onclick = () => {
+      role = "patient"; tab = "dashboard";
+      identity = { email: "test-patient@digimedic.test", role };
+      profile = Profile.getProfile(identity.email); // returning test patient: straight to dashboard
+      audit("Patient", "Signed in (test entry)"); render();
+    };
+    document.getElementById("enter-doctor").onclick = () => {
+      role = "doctor"; tab = "patients";
+      identity = { email: "test-doctor@digimedic.test", role };
+      profile = Profile.getProfile(identity.email);
+      audit("Doctor (test)", "Signed in (test entry)"); render();
+    };
+    document.getElementById("enter-new-user").onclick = () => {
+      // Simulate a brand-new Gmail: wipe any earlier simulated profile so
+      // onboarding runs from scratch every time suro tests it.
+      identity = { email: "new.user@digimedic.test", role: "patient" };
+      Profile.deleteProfile(identity.email);
+      profile = null; role = "patient"; tab = "dashboard"; onboarding = null; onboardingError = "";
+      audit("Patient", "Signed in as simulated new user (test)");
+      render();
+    };
     if (googleReady) {
       const mount = () => Auth.renderGoogleButton(document.getElementById("google-signin"), Config,
         s => { session = s; role = s.role; tab = role === "doctor" ? "patients" : "dashboard"; signInError = "";
+               identity = { email: s.email, role: s.role };
+               profile = Profile.getProfile(s.email); // null -> onboarding landing page before dashboard
+               onboarding = null; onboardingError = "";
                audit(role === "doctor" ? "Doctor" : "Patient", "Signed in with Google (" + s.email + ")"); render(); },
         msg => { signInError = msg; render(); });
       if (!mount()) { // GIS script may still be loading
@@ -107,15 +140,121 @@
     </main>`;
     document.getElementById("signout").onclick = () => {
       audit(role === "doctor" ? "Doctor" : "Patient", "Signed out");
-      Auth.clearSession(); session = null; role = null; chatOpen = false; chatMessages = []; render();
+      Auth.clearSession(); session = null; role = null; identity = null; profile = null; onboarding = null;
+      mealPhoto = null; mealItems = {}; mealAssessment = null;
+      chatOpen = false; chatMessages = []; render();
     };
     app.querySelectorAll("[data-tab]").forEach(b => b.onclick = () => { tab = b.dataset.tab; render(); });
+  }
+
+
+  /* ---------- new-user onboarding landing page ---------- */
+  function needsOnboarding() {
+    // Google sign-in (or simulated new user) with no profile for that Gmail.
+    // Plain test entry as Patient/Doctor skips onboarding (returning seed user).
+    return !!(identity && !profile && (session || identity.email === "new.user@digimedic.test"));
+  }
+
+  function renderOnboarding() {
+    const isDoctor = role === "doctor";
+    const nameParts = session && session.name ? session.name.trim().split(/\s+/) : [];
+    const extracted = onboarding && onboarding.extracted ? onboarding.extracted : [];
+    app.innerHTML = `
+    <div class="signin" style="max-width:560px">
+      <div class="card">
+        <div style="font-size:40px;text-align:center">🩺</div>
+        <h1 style="text-align:center;margin:6px 0">Welcome to Digi Medic</h1>
+        <p class="muted" style="text-align:center">First time here${identity ? " with <strong>" + esc(identity.email) + "</strong>" : ""} — one quick setup, then your ${isDoctor ? "doctor" : ""} dashboard.</p>
+        <div class="banner">🧪 <strong>Test build.</strong> Details and files stay in this browser only (localStorage). Do not enter real medical data yet.</div>
+        ${onboardingError ? `<div class="banner error-banner" role="alert">${esc(onboardingError)}</div>` : ""}
+        <label>First name *</label>
+        <input id="ob-first" autocomplete="given-name" value="${esc(nameParts[0] || "")}" placeholder="e.g. Surajit">
+        <label>Last name *</label>
+        <input id="ob-last" autocomplete="family-name" value="${esc(nameParts.slice(1).join(" ") || "")}" placeholder="e.g. Banerjee">
+        <label>Date of birth *</label>
+        <input id="ob-dob" type="date" max="${today()}">
+        <p class="muted small" id="ob-age"></p>
+        <label>${isDoctor ? "Prescription or test results (sample for verification) *" : "Prescription OR test results *"}</label>
+        <select id="ob-kind"><option>Test report</option><option>Prescription</option></select>
+        <input type="file" id="ob-file" accept=".pdf,image/*">
+        <p class="muted small">PDF or image, at least one file. Values are extracted (mock in test build) and you verify them before anything enters your trends.</p>
+        ${onboarding && onboarding.fileName ? `<div class="notice"><strong>${esc(onboarding.fileName)}</strong> selected.
+          ${extracted.length ? "<br>Extracted values to verify:" + extracted.map((e, i) =>
+            `<label>${esc(e.label)} (${esc(e.unit)})</label><input type="number" step="any" id="ob-verify-${i}" value="${e.value}">`).join("") : ""}</div>` : ""}
+        <button class="btn" id="ob-submit" style="width:100%">Create my profile &amp; continue</button>
+        <button class="btn secondary" id="ob-signout" style="width:100%;margin-top:8px">Sign out</button>
+      </div>
+    </div>`;
+    const dob = document.getElementById("ob-dob");
+    dob.onchange = () => {
+      const age = Profile.computeAge(dob.value);
+      document.getElementById("ob-age").textContent =
+        age !== null && age >= 0 ? "Age: " + age + " years" : "";
+    };
+    const file = document.getElementById("ob-file");
+    file.onchange = () => {
+      if (!file.files.length) return;
+      onboarding = {
+        fileName: file.files[0].name,
+        fileKind: document.getElementById("ob-kind").value,
+        extracted: D.mockExtract(file.files[0].name)
+      };
+      onboardingError = "";
+      // keep typed values across re-render
+      const keep = { first: document.getElementById("ob-first").value, last: document.getElementById("ob-last").value, dob: dob.value };
+      renderOnboarding();
+      document.getElementById("ob-first").value = keep.first;
+      document.getElementById("ob-last").value = keep.last;
+      document.getElementById("ob-dob").value = keep.dob;
+      document.getElementById("ob-dob").dispatchEvent(new Event("change"));
+    };
+    document.getElementById("ob-signout").onclick = () => {
+      Auth.clearSession(); session = null; role = null; identity = null; profile = null; onboarding = null; render();
+    };
+    document.getElementById("ob-submit").onclick = () => {
+      const input = {
+        firstName: document.getElementById("ob-first").value,
+        lastName: document.getElementById("ob-last").value,
+        dob: dob.value,
+        fileName: onboarding ? onboarding.fileName : "",
+        fileKind: document.getElementById("ob-kind").value
+      };
+      const result = Profile.createProfile(identity.email, role, input);
+      if (!result.ok) {
+        onboardingError = Object.values(result.errors).join(" ");
+        const keep = { first: input.firstName, last: input.lastName, dob: input.dob };
+        renderOnboarding();
+        document.getElementById("ob-first").value = keep.first;
+        document.getElementById("ob-last").value = keep.last;
+        document.getElementById("ob-dob").value = keep.dob;
+        return;
+      }
+      profile = result.profile;
+      // Verified extracted values enter trends; document + record are filed.
+      (onboarding.extracted || []).forEach((e, i) => {
+        const el = document.getElementById("ob-verify-" + i);
+        const v = el ? parseFloat(el.value) : e.value;
+        const param = state.parameters.find(x => x.id === e.parameterId);
+        if (param && !isNaN(v) && role === "patient") param.points.push({ date: today(), value: v });
+      });
+      state.documents.unshift({ id: "doc" + Date.now(), date: today(), kind: input.fileKind, name: input.fileName, storageKey: "test/onboarding/" + input.fileName, verified: true });
+      state.records.unshift({ date: today(), type: input.fileKind, title: "Onboarding upload (verified)", detail: input.fileName });
+      if (role === "patient") {
+        state.patient.name = Profile.fullName(profile);
+        state.patient.age = result.age;
+      }
+      audit(role === "doctor" ? "Doctor" : "Patient", "Completed onboarding profile (" + identity.email + ")");
+      D.saveState(state);
+      onboarding = null; onboardingError = "";
+      tab = role === "doctor" ? "patients" : "dashboard";
+      render();
+    };
   }
 
   function patientDashboard() {
     const summary = D.agentSummary(state);
     return `
-    <div class="card"><h2>Namaste, ${esc(state.patient.name)}</h2>
+    <div class="card"><h2>Namaste, ${esc(profile ? Profile.fullName(profile) : state.patient.name)}</h2>
       <p class="muted">${esc(state.patient.condition)} · Doctor: ${esc(state.patient.doctor)}</p>
       <p>📅 <strong>Next test:</strong> ${esc(state.nextTest.name)} on <strong>${esc(state.nextTest.date)}</strong> at ${esc(state.nextTest.lab)}</p></div>
     <div class="grid">${state.parameters.map(trendCard).join("")}</div>
@@ -151,14 +290,51 @@
   }
 
   function patientMeals() {
-    return `<div class="card"><h2>Meal tracker</h2>
+    const a = mealAssessment;
+    const selected = Object.keys(mealItems).filter(id => mealItems[id] > 0);
+    return `<div class="card"><h2>📷 Meal photo agent</h2>
+      <p class="muted">Add a photograph of your meal. The agent autofills carbs/protein and writes a recommendation if the meal is not ideal for your peaks-below-200 target.</p>
+      <label>Meal photograph</label>
+      <input type="file" id="meal-photo" accept="image/*" capture="environment">
+      ${mealPhoto ? `<img class="meal-photo-preview" src="${mealPhoto.dataUrl}" alt="Meal photograph preview">
+        <p class="muted small">${esc(mealPhoto.fileName)} · stored downscaled in this browser for the test build (Phase 2: encrypted object storage).</p>` : ""}
+      <label>Confirm what's in the photo (tap items, set portions)</label>
+      <div class="food-chips">
+        ${MealAgent.FOODS.map(f => `<span class="food-chip ${mealItems[f.id] ? "selected" : ""}">
+          <button type="button" data-food="${f.id}">${esc(f.label)}</button>
+          ${mealItems[f.id] ? `<input type="number" min="0.5" step="0.5" value="${mealItems[f.id]}" data-portions="${f.id}" aria-label="Portions of ${esc(f.label)}">` : ""}
+        </span>`).join("")}
+      </div>
+      <p class="muted small">Honest test-build note: no vision model is connected yet, so the agent calculates from the items <em>you</em> confirm — it never fakes recognising food from pixels. A real vision model plugs into the same autofill in Phase 2.</p>
+      <button class="btn" id="assess-meal" ${mealPhoto ? "" : "disabled"}>🤖 Assess meal &amp; autofill</button>
+      ${a && a.needsConfirmation ? `<div class="notice" style="margin-top:10px">${esc(a.message)}</div>` : ""}
+      ${a && !a.needsConfirmation ? `<div class="notice" style="margin-top:10px">
+        <strong>Agent estimate</strong> <span class="pill info">confidence: ${esc(a.confidence)}</span><br>
+        <span class="muted small">${esc(a.estimateNote)}</span>
+        <label>Carbs (g)</label><input type="number" id="meal-carbs-g" value="${a.macros.carbs}">
+        <label>Protein (g)</label><input type="number" id="meal-protein-g" value="${a.macros.protein}">
+        <label>Calories (kcal)</label><input type="number" id="meal-calories" value="${a.macros.calories}">
+        <label>Fat (g)</label><input type="number" id="meal-fat" value="${a.macros.fat}">
+        <label>Fibre (g)</label><input type="number" id="meal-fibre" value="${a.macros.fibre}">
+        <label>Recommendation ${a.ideal ? "✅" : "⚠️"}</label>
+        <textarea id="meal-recommendation" rows="3">${esc(a.recommendation)}</textarea>
+      </div>` : ""}
+    </div>
+    <div class="card"><h2>Meal tracker</h2>
       <p class="muted">Log meals with the glucose peak after them — target: peaks below 200 mg/dL.</p>
-      <label>Meal</label><input id="meal-name" placeholder="e.g. Lunch: dal, sabji, 1 roti">
-      <label>Carb level</label><select id="meal-carbs"><option>Light</option><option>Moderate</option><option>Heavy</option></select>
+      <label>Meal</label><input id="meal-name" placeholder="e.g. Lunch: dal, sabji, 1 roti"
+        value="${selected.length ? esc("Meal: " + selected.map(id => MealAgent.FOODS.find(f => f.id === id).label.split(" (")[0].toLowerCase()).join(", ")) : ""}">
+      <label>Carb level</label><select id="meal-carbs">
+        ${["Light", "Moderate", "Heavy"].map(l => `<option ${a && !a.needsConfirmation && a.carbLevel === l ? "selected" : ""}>${l}</option>`).join("")}
+      </select>
       <label>Glucose peak after (mg/dL, optional)</label><input id="meal-glucose" type="number" placeholder="e.g. 172">
       <button class="btn" id="add-meal">Add meal</button></div>
     <div class="card"><h2>Recent meals</h2>
-      <ul class="list">${state.meals.map(m => `<li><strong>${esc(m.date)}</strong> · ${esc(m.name)}<br><span class="muted">Carbs: ${esc(m.carbs)}${m.glucoseAfter ? ` · Peak ${m.glucoseAfter} mg/dL ${m.glucoseAfter > 200 ? "⚠️ above 200" : "✅ within target"}` : ""}${m.note ? " · " + esc(m.note) : ""}</span></li>`).join("")}</ul>
+      <ul class="list">${state.meals.map(m => `<li>
+        ${m.photo ? `<img class="meal-thumb" src="${m.photo}" alt="Meal photo">` : ""}
+        <strong>${esc(m.date)}</strong> · ${esc(m.name)}<br>
+        <span class="muted">Carbs: ${esc(m.carbs)}${m.macros ? ` · ~${m.macros.carbs} g carbs · ~${m.macros.protein} g protein · ~${m.macros.calories} kcal` : ""}${m.glucoseAfter ? ` · Peak ${m.glucoseAfter} mg/dL ${m.glucoseAfter > 200 ? "⚠️ above 200" : "✅ within target"}` : ""}${m.note ? " · " + esc(m.note) : ""}</span>
+        ${m.recommendation ? `<br><span class="meal-rec">🤖 ${esc(m.recommendation)}</span>` : ""}</li>`).join("")}</ul>
       <p class="muted small">Production: meals overlay the CGM glucose curve so cause and effect sit on one chart.</p></div>`;
   }
 
@@ -173,6 +349,13 @@
         : `<button class="btn" id="grant">Grant doctor access</button>`}</div>
     <div class="card"><h2>Audit log</h2>
       <ul class="list">${state.audit.map(a => `<li><strong>${esc(a.at)}</strong> · ${esc(a.who)} — ${esc(a.action)}</li>`).join("")}</ul></div>
+    ${profile ? `<div class="card"><h2>My profile</h2>
+      <p class="muted">${esc(profile.email)} · Age ${Profile.computeAge(profile.dob)} · Onboarding file: ${esc(profile.document.name)} (${esc(profile.document.kind)})</p>
+      <label>First name</label><input id="pf-first" value="${esc(profile.firstName)}">
+      <label>Last name</label><input id="pf-last" value="${esc(profile.lastName)}">
+      <label>Date of birth</label><input id="pf-dob" type="date" max="${today()}" value="${esc(profile.dob)}">
+      <p class="muted small" id="pf-msg"></p>
+      <button class="btn" id="pf-save">Save profile</button></div>` : ""}
     <div class="card"><h2>Test controls</h2>
       <button class="btn secondary" id="reset">Reset seed data</button></div>`;
   }
@@ -206,19 +389,92 @@
     };
     const cancel = document.getElementById("cancel-upload");
     if (cancel) cancel.onclick = () => { pendingUpload = null; render(); };
+    const mealPhotoInput = document.getElementById("meal-photo");
+    if (mealPhotoInput) mealPhotoInput.onchange = () => {
+      const file = mealPhotoInput.files[0];
+      if (!file) return;
+      // Filename hints pre-select items (low confidence, user confirms).
+      MealAgent.itemsFromFilename(file.name).forEach(it => { if (!mealItems[it.id]) mealItems[it.id] = it.portions; });
+      const reader = new FileReader();
+      reader.onload = () => {
+        const img = new Image();
+        img.onload = () => {
+          // Downscale to max 800px JPEG so localStorage stays within quota.
+          const scale = Math.min(1, 800 / Math.max(img.width, img.height));
+          const canvas = document.createElement("canvas");
+          canvas.width = Math.round(img.width * scale);
+          canvas.height = Math.round(img.height * scale);
+          canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
+          let dataUrl = canvas.toDataURL("image/jpeg", 0.72);
+          if (dataUrl.length > 350000) dataUrl = canvas.toDataURL("image/jpeg", 0.5); // size guard
+          mealPhoto = { dataUrl, fileName: file.name };
+          mealAssessment = null;
+          render();
+        };
+        img.src = reader.result;
+      };
+      reader.readAsDataURL(file);
+    };
+    app.querySelectorAll("[data-food]").forEach(b => b.onclick = () => {
+      const id = b.dataset.food;
+      if (mealItems[id]) delete mealItems[id]; else mealItems[id] = 1;
+      render();
+    });
+    app.querySelectorAll("[data-portions]").forEach(inp => inp.onchange = () => {
+      mealItems[inp.dataset.portions] = Math.max(0.5, parseFloat(inp.value) || 1);
+    });
+    const assessBtn = document.getElementById("assess-meal");
+    if (assessBtn) assessBtn.onclick = () => {
+      const items = Object.keys(mealItems).map(id => ({ id, portions: mealItems[id] }));
+      mealAssessment = MealAgent.assessMeal({
+        items, fileName: mealPhoto ? mealPhoto.fileName : "", userConfirmed: items.length > 0
+      });
+      render();
+    };
     const addMeal = document.getElementById("add-meal");
     if (addMeal) addMeal.onclick = () => {
       const name = document.getElementById("meal-name").value.trim();
       if (!name) return;
       const g = parseInt(document.getElementById("meal-glucose").value, 10);
-      state.meals.unshift({ id: "m" + Date.now(), date: today(), name, carbs: document.getElementById("meal-carbs").value, glucoseAfter: isNaN(g) ? null : g, note: "" });
-      audit("Patient", "Logged meal");
+      const num = id => { const el = document.getElementById(id); const v = el ? parseFloat(el.value) : NaN; return isNaN(v) ? null : Math.round(v); };
+      const carbsG = num("meal-carbs-g");
+      const macros = carbsG !== null ? {
+        carbs: carbsG, protein: num("meal-protein-g") || 0, calories: num("meal-calories") || 0,
+        fat: num("meal-fat") || 0, fibre: num("meal-fibre") || 0
+      } : null;
+      const recEl = document.getElementById("meal-recommendation");
+      state.meals.unshift({
+        id: "m" + Date.now(), date: today(), name,
+        carbs: document.getElementById("meal-carbs").value,
+        glucoseAfter: isNaN(g) ? null : g, note: "",
+        photo: mealPhoto ? mealPhoto.dataUrl : null,
+        items: Object.keys(mealItems).map(id => ({ id, portions: mealItems[id] })),
+        macros,
+        recommendation: recEl ? recEl.value.trim() : ""
+      });
+      audit("Patient", mealPhoto ? "Logged meal with photo (agent-assessed)" : "Logged meal");
+      mealPhoto = null; mealItems = {}; mealAssessment = null;
       D.saveState(state); render();
     };
     const revoke = document.getElementById("revoke");
     if (revoke) revoke.onclick = () => { state.consent.doctorAccess = false; audit("Patient", "Revoked doctor access"); D.saveState(state); render(); };
     const grant = document.getElementById("grant");
     if (grant) grant.onclick = () => { state.consent.doctorAccess = true; state.consent.grantedOn = today(); audit("Patient", "Granted doctor access"); D.saveState(state); render(); };
+    const pfSave = document.getElementById("pf-save");
+    if (pfSave) pfSave.onclick = () => {
+      const result = Profile.updateProfile(identity.email, {
+        firstName: document.getElementById("pf-first").value,
+        lastName: document.getElementById("pf-last").value,
+        dob: document.getElementById("pf-dob").value
+      });
+      const msg = document.getElementById("pf-msg");
+      if (!result.ok) { msg.textContent = Object.values(result.errors).join(" "); return; }
+      profile = result.profile;
+      state.patient.name = Profile.fullName(profile);
+      state.patient.age = result.age;
+      audit("Patient", "Updated profile details");
+      D.saveState(state); render();
+    };
     const reset = document.getElementById("reset");
     if (reset) reset.onclick = () => { state = D.resetState(); pendingUpload = null; render(); };
   }
@@ -258,7 +514,7 @@
   function renderChat() {
     let root = document.getElementById("chat-root");
     if (!root) { root = document.createElement("div"); root.id = "chat-root"; document.body.appendChild(root); }
-    if (!role) { root.innerHTML = ""; return; }
+    if (!role || needsOnboarding()) { root.innerHTML = ""; return; }
     if (!chatMessages.length) {
       chatMessages.push({ from: "agent", text: "Hi, I'm the Digi Medic test agent. I read the data in this app and answer from it, citing values and dates. Ask me about glucose, HbA1c, meals, peaks, or the next test." });
     }
@@ -299,6 +555,7 @@
 
   function render() {
     if (!role) { signIn(); renderChat(); return; }
+    if (needsOnboarding()) { renderOnboarding(); renderChat(); return; }
     if (role === "patient") renderPatient(); else renderDoctor();
     renderChat();
   }

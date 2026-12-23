@@ -41,8 +41,8 @@
         { date: "2026-11-18", doctor: "Diabetologist (test)", items: ["Metformin — as prescribed (test entry)", "Vitamin D — as prescribed (test entry)"], note: "Review after next HbA1c. Test data — not a real prescription." }
       ],
       meals: [
-        { id: "m1", date: "2026-12-22", name: "Lunch: rice + sabji", carbs: "Moderate", glucoseAfter: 231, note: "Peak above 200 target" },
-        { id: "m2", date: "2026-12-22", name: "Dinner: roti + dal", carbs: "Light", glucoseAfter: 183, note: "Within target" }
+        { id: "m1", date: "2026-12-22", name: "Lunch: rice + sabji", carbs: "Moderate", glucoseAfter: 231, note: "Peak above 200 target", macros: { carbs: 55, protein: 7, calories: 360, fat: 7, fibre: 5 }, recommendation: "Not ideal as-is: carb load on the higher side (~55 g); low protein (~7 g). Add a protein anchor and walk 10–15 minutes after." },
+        { id: "m2", date: "2026-12-22", name: "Dinner: roti + dal", carbs: "Light", glucoseAfter: 183, note: "Within target", macros: { carbs: 35, protein: 12, calories: 250, fat: 5, fibre: 10 }, recommendation: "Looks balanced for your peaks-below-200 target." }
       ],
       audit: [
         { at: "2026-12-23 08:15", who: "Patient", action: "Granted doctor access (test)" },
