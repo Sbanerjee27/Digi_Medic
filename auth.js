@@ -53,7 +53,7 @@
         provider: "google",
         role: null, // resolved from profile / onboarding choice
         name: claims.name || claims.email,
-        email: claims.email,
+        email: String(claims.email).trim().toLowerCase(),
         picture: claims.picture || "",
         exp: claims.exp || null,
         signedInAt: new Date(now * 1000).toISOString()

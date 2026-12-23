@@ -86,7 +86,15 @@ Or just open `index.html` in a browser.
    upload). Returning users go straight to their dashboard. No second
    account handy? Use **“Test as new user (onboarding)”** — it simulates a
    fresh account every time. Profile details can be edited later under
-   **Access & audit → My profile**. Test phase: profiles and per-user
+   **Access & audit → My profile**. Onboarding is **one-time per account on
+   that browser**: the completed profile is saved redundantly (per-email key
+   + registry, verified by read-back — a failed save is reported, never
+   silently accepted), half-filled forms resume from a saved draft, and a
+   profile lost from the registry is recovered from the user's own workspace
+   audit trail. Access → My profile also offers a **profile backup
+   download/restore** for when a browser clears site data or the user
+   switches browsers (the one case a browser-only build cannot prevent;
+   cross-device profiles arrive with the Phase 2 backend). Test phase: profiles and per-user
    workspaces live in browser `localStorage` keyed by email; Phase 2 moves
    them to Supabase (free tier) `profiles`/workspace tables with RLS +
    encrypted object storage, which is also what makes the same account work

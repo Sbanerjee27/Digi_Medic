@@ -17,7 +17,9 @@ function memStorage() {
   return {
     getItem: k => (k in map ? map[k] : null),
     setItem: (k, v) => { map[k] = String(v); },
-    removeItem: k => { delete map[k]; }
+    removeItem: k => { delete map[k]; },
+    key: i => Object.keys(map)[i] || null,
+    get length() { return Object.keys(map).length; }
   };
 }
 const NOW = new Date("2026-12-23T10:00:00");
@@ -473,6 +475,79 @@ check("returning user: profile + workspace persist, route is dashboard", () => {
   assert.strictEqual(Profile.routeFor("brand.new@gmail.com", store), "onboarding");
 });
 
+
+/* --- onboarding must be one-time (regression: form repeated every login) --- */
+check("onboarding once: sign out/in same email different case goes to dashboard", () => {
+  const store = memStorage();
+  const r = Profile.createProfile("BanerjeeSurajit222@Gmail.com ", "patient",
+    { firstName: "Surajit", lastName: "Banerjee", dob: "1997-06-15", fileName: "report.pdf" }, store, NOW);
+  assert.strictEqual(r.ok, true);
+  assert.strictEqual(r.profile.onboardingComplete, true);
+  // sign-out clears only the session; profile lookup is by normalized email
+  assert.strictEqual(Profile.routeFor("banerjeesurajit222@gmail.com", store), "dashboard");
+  assert.strictEqual(Profile.routeFor(" BANERJEESURAJIT222@GMAIL.COM", store), "dashboard");
+  assert.strictEqual(Profile.getProfile("banerjeesurajit222@gmail.com", store).firstName, "Surajit");
+  // a different email still onboards
+  assert.strictEqual(Profile.routeFor("someone.else@gmail.com", store), "onboarding");
+  // re-creating is idempotent, never overwrites/resets the completed profile
+  const again = Profile.createProfile("banerjeesurajit222@gmail.com", "patient",
+    { firstName: "X", lastName: "Y", dob: "1990-01-01", fileName: "x.pdf" }, store, NOW);
+  assert.strictEqual(again.ok, true);
+  assert.strictEqual(again.profile.firstName, "Surajit");
+});
+check("legacy profile under old/case-variant keys is recovered and migrated", () => {
+  const store = memStorage();
+  store.setItem("digi-medic-profiles-v1", JSON.stringify({
+    "BanerjeeSurajit222@Gmail.com": { email: "BanerjeeSurajit222@Gmail.com", role: "patient",
+      firstName: "Surajit", lastName: "Banerjee", dob: "1997-06-15",
+      document: { name: "report.pdf", kind: "Test report" }, createdAt: "2026-12-23T00:00:00Z" }
+  }));
+  assert.strictEqual(Profile.routeFor("banerjeesurajit222@gmail.com", store), "dashboard");
+  const p = Profile.getProfile("banerjeesurajit222@gmail.com", store);
+  assert.strictEqual(p.onboardingComplete, true);
+  // healed into the canonical per-email key
+  assert.ok(store.getItem("digi-medic-profile-v2:banerjeesurajit222@gmail.com"));
+});
+check("completed workspace without profile registry recovers (no form again)", () => {
+  const store = memStorage();
+  const ws = Data.emptyState("Surajit Banerjee", 29);
+  ws.audit.unshift({ at: "2026-12-23 10:00", who: "Patient",
+    action: "Completed onboarding profile (banerjeesurajit222@gmail.com)" });
+  ws.documents.unshift({ id: "doc1", date: "2026-12-23", kind: "Test report", name: "report.pdf" });
+  Data.saveState(ws, "BanerjeeSurajit222@Gmail.com", store);
+  assert.strictEqual(Profile.routeFor("banerjeesurajit222@gmail.com", store), "dashboard");
+  const p = Profile.getProfile("banerjeesurajit222@gmail.com", store);
+  assert.strictEqual(p.firstName, "Surajit");
+  assert.strictEqual(p.recoveredFromWorkspace, true);
+  // empty workspace alone does NOT fake a completed profile
+  const store2 = memStorage();
+  Data.loadState("fresh@gmail.com", { storage: store2 });
+  assert.strictEqual(Profile.routeFor("fresh@gmail.com", store2), "onboarding");
+});
+check("profile save failure is reported, never silently onboarded", () => {
+  const full = { getItem: () => null, setItem: () => { throw new Error("QuotaExceededError"); },
+    removeItem: () => {}, key: () => null, length: 0 };
+  const r = Profile.createProfile("full@gmail.com", "patient",
+    { firstName: "F", lastName: "Ull", dob: "1990-01-01", fileName: "t.pdf" }, full, NOW);
+  assert.strictEqual(r.ok, false);
+  assert.ok(/could not be saved/i.test(r.errors.storage));
+});
+check("incomplete onboarding draft resumes; backup export/import restores profile", () => {
+  const store = memStorage();
+  Profile.saveDraft("draft@gmail.com", { role: "doctor", firstName: "Dra", lastName: "Ft", dob: "1991-01-01" }, store);
+  assert.strictEqual(Profile.getDraft("DRAFT@gmail.com", store).firstName, "Dra");
+  assert.strictEqual(Profile.routeFor("draft@gmail.com", store), "onboarding"); // draft != completed
+  Profile.createProfile("draft@gmail.com", "doctor",
+    { firstName: "Dra", lastName: "Ft", dob: "1991-01-01" }, store, NOW);
+  assert.strictEqual(Profile.getDraft("draft@gmail.com", store), null); // cleared on completion
+  const backup = Profile.exportBackup("draft@gmail.com", store);
+  const freshBrowser = memStorage(); // site data cleared / new browser
+  assert.strictEqual(Profile.routeFor("draft@gmail.com", freshBrowser), "onboarding");
+  const imp = Profile.importBackup(backup, "draft@gmail.com", freshBrowser);
+  assert.strictEqual(imp.ok, true);
+  assert.strictEqual(Profile.routeFor("draft@gmail.com", freshBrowser), "dashboard");
+  assert.strictEqual(Profile.importBackup(backup, "other@gmail.com", freshBrowser).ok, false);
+});
 
 /* --- delete / edit records (patient-owned, doctor read-only) --- */
 check("delete reading removes it from trends, summary, chatbot and audit-logs it", () => {

@@ -25,6 +25,7 @@
   let uploadReading = false;
   let manualEntry = false; // reports tab manual-entry form open
   let signInError = "";
+  let profileSavedMessage = ""; // one-time "profile saved" confirmation after onboarding
   let onboarding = null; // {fileName, fileKind, extracted, reportDate, isPrescription} — only set for ACCEPTED files
   let onboardingError = "";
   let onboardingReading = false;
@@ -50,6 +51,11 @@
     saveCurrent();
   }
   function openWorkspace(email, opts) { stateOwner = email; state = D.ensureIds(D.loadState(email, opts)); }
+  function requestPersistentStorage() {
+    // Ask the browser not to evict Digi Medic storage (Safari/ITP can clear
+    // site data for unused sites). Best effort, free, no prompt in most browsers.
+    try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) {}
+  }
   /* Patients a doctor can see in this test phase: everyone who registered
      as a patient on this device, plus the seed test patient. Cross-device
      patients arrive with the Phase 2 backend (Supabase). */
@@ -302,8 +308,8 @@
     };
     if (googleReady) {
       const mount = () => Auth.renderGoogleButton(document.getElementById("google-signin"), Config,
-        s => { session = s; signInError = "";
-               identity = { email: s.email };
+        s => { session = s; signInError = ""; requestPersistentStorage();
+               identity = { email: String(s.email || "").trim().toLowerCase() };
                profile = Profile.getProfile(s.email); // null -> onboarding (choose Patient/Doctor) before dashboard
                onboarding = null; onboardingError = "";
                if (profile) { enterSignedIn(); audit(role === "doctor" ? "Doctor" : "Patient", "Signed in with Google (" + s.email + ")"); }
@@ -326,6 +332,7 @@
       <div class="row">${userChip}<button class="btn secondary" id="signout">Sign out</button></div></header>
     <main class="wrap">
       <div class="banner">🧪 Test mode — data stays in this browser, separate per account. Not for real medical records yet.</div>
+      ${profileSavedMessage ? `<div class="banner" role="status" style="background:#e6f4ea">✅ ${esc(profileSavedMessage)}</div>` : ""}
       <nav class="tabs" aria-label="Main">${tabs.map(t => `<button data-tab="${t.id}" class="${tab === t.id ? "active" : ""}" aria-current="${tab === t.id ? "page" : "false"}"><span class="tab-icon" aria-hidden="true">${t.icon || ""}</span><span class="tab-full">${t.label}</span><span class="tab-short">${t.short || t.label}</span></button>`).join("")}</nav>
       ${body}
     </main>`;
@@ -350,6 +357,7 @@
 
   function renderOnboarding() {
     const isDoctor = false; // role is chosen on this page (radio below)
+    const draft = identity ? Profile.getDraft(identity.email) : null;
     const nameParts = session && session.name ? session.name.trim().split(/\s+/) : [];
     const extracted = onboarding && onboarding.extracted ? onboarding.extracted : [];
     app.innerHTML = `
@@ -358,19 +366,21 @@
         <div style="font-size:40px;text-align:center">🩺</div>
         <h1 style="text-align:center;margin:6px 0">Welcome to Digi Medic</h1>
         <p class="muted" style="text-align:center">First time here${identity ? " with <strong>" + esc(identity.email) + "</strong>" : ""} — one quick setup, then your dashboard. Your workspace is separate from every other user.</p>
+        ${draft ? `<div class="notice" role="status">↩️ Welcome back — we saved your half-filled setup on this device, so you don't start over.</div>` : ""}
+        <p class="muted small" style="text-align:center">This form is one-time per account on this browser. If you already completed it and see it again, this browser's site data was cleared or you're in a different browser/incognito window — your profile backup (Access → My profile) can restore it.</p>
         <div class="banner">🧪 <strong>Test build.</strong> Details and files stay in this browser only (localStorage). Do not enter real medical data yet.</div>
         ${onboardingError ? `<div class="banner error-banner" role="alert">${esc(onboardingError)}</div>` : ""}
         <label>I am a *</label>
         <div class="row" role="radiogroup" aria-label="Choose your role">
-          <label style="font-weight:600"><input type="radio" name="ob-role" value="patient" checked style="width:auto"> 🧑 Patient</label>
-          <label style="font-weight:600"><input type="radio" name="ob-role" value="doctor" style="width:auto"> 🩺 Doctor</label>
+          <label style="font-weight:600"><input type="radio" name="ob-role" value="patient" ${!draft || draft.role !== "doctor" ? "checked" : ""} style="width:auto"> 🧑 Patient</label>
+          <label style="font-weight:600"><input type="radio" name="ob-role" value="doctor" ${draft && draft.role === "doctor" ? "checked" : ""} style="width:auto"> 🩺 Doctor</label>
         </div>
         <label>First name *</label>
-        <input id="ob-first" autocomplete="given-name" value="${esc(nameParts[0] || "")}" placeholder="e.g. Surajit">
+        <input id="ob-first" autocomplete="given-name" value="${esc((draft && draft.firstName) || nameParts[0] || "")}" placeholder="e.g. Surajit">
         <label>Last name *</label>
-        <input id="ob-last" autocomplete="family-name" value="${esc(nameParts.slice(1).join(" ") || "")}" placeholder="e.g. Banerjee">
+        <input id="ob-last" autocomplete="family-name" value="${esc((draft && draft.lastName) || nameParts.slice(1).join(" ") || "")}" placeholder="e.g. Banerjee">
         <label>Date of birth *</label>
-        <input id="ob-dob" type="date" max="${today()}">
+        <input id="ob-dob" type="date" max="${today()}" value="${esc((draft && draft.dob) || "")}">
         <p class="muted small" id="ob-age"></p>
         <label>Prescription OR test results <span class="muted">(required for patients; optional sample for doctors)</span></label>
         <select id="ob-kind"><option>Test report</option><option>Prescription</option></select>
@@ -392,6 +402,22 @@
       document.getElementById("ob-age").textContent =
         age !== null && age >= 0 ? "Age: " + age + " years" : "";
     };
+    const saveDraftNow = () => {
+      if (!identity) return;
+      Profile.saveDraft(identity.email, {
+        role: (document.querySelector('input[name="ob-role"]:checked') || {}).value || "patient",
+        firstName: document.getElementById("ob-first").value,
+        lastName: document.getElementById("ob-last").value,
+        dob: document.getElementById("ob-dob").value
+      });
+    };
+    ["ob-first", "ob-last", "ob-dob"].forEach(id => {
+      const el = document.getElementById(id);
+      el.addEventListener("input", saveDraftNow);
+      el.addEventListener("change", saveDraftNow);
+    });
+    app.querySelectorAll('input[name="ob-role"]').forEach(r => r.addEventListener("change", saveDraftNow));
+    if (draft && draft.dob) dob.dispatchEvent(new Event("change"));
     const keepTyped = () => ({
       role: (document.querySelector('input[name="ob-role"]:checked') || {}).value || "patient",
       first: document.getElementById("ob-first").value,
@@ -479,6 +505,8 @@
       }
       profile = result.profile;
       role = chosenRole;
+      requestPersistentStorage();
+      profileSavedMessage = "Profile saved for " + identity.email + " — next time you sign in on this browser you go straight to your dashboard, no form again. Edit it anytime in Access → My profile.";
       onboardingError = ""; onboardingManual = false;
       if (chosenRole === "doctor") {
         onboarding = null;
@@ -715,8 +743,14 @@
       <label>First name</label><input id="pf-first" value="${esc(profile.firstName)}">
       <label>Last name</label><input id="pf-last" value="${esc(profile.lastName)}">
       <label>Date of birth</label><input id="pf-dob" type="date" max="${today()}" value="${esc(profile.dob)}">
+      <p class="muted small">✅ Profile saved for ${esc(profile.email)} — signing in again on this browser goes straight to your dashboard.${profile.recoveredFromWorkspace && !profile.dob ? " We recovered your completed setup from your workspace; please re-add your date of birth above and save." : ""}</p>
       <p class="muted small" id="pf-msg"></p>
-      <button class="btn" id="pf-save">Save profile</button></div>` : ""}
+      <button class="btn" id="pf-save">Save profile</button>
+      <div class="row" style="margin-top:10px">
+        <button class="btn secondary" id="pf-export">⬇️ Download profile backup</button>
+        <label class="btn secondary" style="cursor:pointer">⬆️ Restore profile backup<input type="file" id="pf-import" accept=".json,application/json" style="display:none"></label>
+      </div>
+      <p class="muted small">Keep the backup somewhere safe: if this browser ever clears site data (or you switch browsers), restoring it skips the one-time setup form. It contains your name, date of birth and role — treat it like a medical document.</p></div>` : ""}
     <div class="card"><h2>Test controls</h2>
       <button class="btn secondary" id="reset">${stateOwner === D.SEED_EMAIL ? "Reset seed data" : "Reset my workspace"}</button>
       <p class="muted small">Resets only this account's workspace — other users on this device are untouched.</p></div>`;
@@ -1012,7 +1046,30 @@
       state.patient.name = Profile.fullName(profile);
       state.patient.age = result.age;
       audit("Patient", "Updated profile details");
+      profileSavedMessage = "Profile saved for " + identity.email + ".";
       saveCurrent(); render();
+    };
+    const pfExport = document.getElementById("pf-export");
+    if (pfExport) pfExport.onclick = () => {
+      const backup = Profile.exportBackup(identity.email);
+      if (!backup) return;
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob([backup], { type: "application/json" }));
+      a.download = "digi-medic-profile-backup.json";
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    };
+    const pfImport = document.getElementById("pf-import");
+    if (pfImport) pfImport.onchange = () => {
+      if (!pfImport.files.length) return;
+      pfImport.files[0].text().then(text => {
+        const result = Profile.importBackup(text, identity.email);
+        const msg = document.getElementById("pf-msg");
+        if (!result.ok) { if (msg) msg.textContent = Object.values(result.errors).join(" "); return; }
+        profile = result.profile;
+        profileSavedMessage = "Profile backup restored for " + identity.email + " — no setup form needed.";
+        render();
+      });
     };
     const reset = document.getElementById("reset");
     if (reset) reset.onclick = () => { state = D.resetState(stateOwner, { seed: stateOwner === D.SEED_EMAIL, name: profile ? Profile.fullName(profile) : undefined, age: profile ? Profile.computeAge(profile.dob) : undefined }); pendingUpload = null; render(); };
