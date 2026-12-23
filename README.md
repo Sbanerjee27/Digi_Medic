@@ -158,6 +158,7 @@ data-layer boundary (`data.js`) where production services slot in.
 ## Files
 
 - `index.html` — entry page
+- `privacy.html` — public privacy policy (linked from sign-in; OAuth consent screen URL)
 - `styles.css` — mobile-responsive styling
 - `data.js` — data layer + seed data + agent summary/triage (swap points documented)
 - `app.js` — patient & doctor UI + agent chat widget

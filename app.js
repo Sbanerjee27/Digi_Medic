@@ -180,6 +180,7 @@
           <button class="btn secondary" id="enter-new-user">Test as new user (onboarding)</button>
         </div>
         <p class="muted small">New here? After Google sign-in you land on a one-time setup page: choose Patient or Doctor, then first name, last name, date of birth, and (patients) a prescription or test-results upload. Each account gets its own separate workspace. “Test as new user” simulates that without a second Gmail.</p>
+        <p class="muted small"><a href="privacy.html">Privacy Policy</a></p>
       </div>
     </div>`;
     document.getElementById("enter-patient").onclick = () => {
