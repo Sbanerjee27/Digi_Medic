@@ -1,10 +1,17 @@
 /* Digi Medic — test build UI. Seed data only. See README for production swap points. */
 (function () {
   const D = window.DigiMedicData;
+  const Auth = window.DigiMedicAuth;
+  const Agent = window.DigiMedicAgent;
+  const Config = window.DigiMedicConfig || { GOOGLE_CLIENT_ID: "", ALLOWLIST: { patient: [], doctor: [] } };
   let state = D.loadState();
-  let role = null; // "patient" | "doctor"
-  let tab = "dashboard";
+  let session = Auth.loadSession(); // Google session or null
+  let role = session ? session.role : null; // "patient" | "doctor"
+  let tab = role === "doctor" ? "patients" : "dashboard";
   let pendingUpload = null; // {fileName, extracted:[...]}
+  let signInError = "";
+  let chatOpen = false;
+  let chatMessages = []; // {from:"user"|"agent", text}
   const app = document.getElementById("app");
   const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
   const today = () => new Date().toISOString().slice(0, 10);
@@ -46,37 +53,62 @@
 
   /* ---------- screens ---------- */
   function signIn() {
+    const googleReady = !!Config.GOOGLE_CLIENT_ID;
     app.innerHTML = `
     <div class="signin">
       <div class="card" style="text-align:center">
         <div style="font-size:44px">🩺</div>
         <h1 style="margin:6px 0">Digi Medic</h1>
         <p class="muted">Your medical records, visualised.<br>Patient-owned. Doctor access by consent.</p>
-        <div class="banner">🧪 <strong>Test build — seed data only.</strong> Do not enter real medical data yet. Authentication below is a mock of the planned design.</div>
-        <button class="btn secondary" style="width:100%;margin-bottom:8px" disabled>Continue with Google (planned OIDC)</button>
-        <button class="btn secondary" style="width:100%;margin-bottom:8px" disabled>Continue with Apple (planned OIDC)</button>
-        <button class="btn secondary" style="width:100%;margin-bottom:14px" disabled>Email / passkey (planned)</button>
-        <p class="muted small">Invite-only: two provisioned accounts in this phase. Doctor account will require MFA.</p>
+        <div class="banner">🧪 <strong>Test build — seed data only.</strong> Do not enter real medical data yet.</div>
+        ${signInError ? `<div class="banner error-banner" role="alert">${esc(signInError)}</div>` : ""}
+        <div id="google-signin" class="google-signin"></div>
+        ${googleReady
+          ? `<p class="muted small">Sign in with your invited Gmail account. Invite-only: one patient, one doctor.</p>`
+          : `<div class="notice" style="text-align:left"><strong>Google sign-in is built and ready to activate.</strong><br>
+             It needs a free Google OAuth Client ID (one-time, ~5 minutes): follow
+             <strong>SETUP-GOOGLE-SIGNIN.md</strong> in the repo, paste the Client ID into
+             <code>config.js</code>, and the real “Sign in with Google” button appears here.
+             Until then, use the test entry below.</div>`}
+        <p class="muted small">Apple / email-passkey sign-in and doctor MFA arrive with the Phase 2 backend (Supabase Auth).</p>
+        <hr class="divider">
+        <p class="muted small"><strong>Test entry</strong> (no account needed, seed data):</p>
         <div class="row" style="justify-content:center">
-          <button class="btn" id="enter-patient">Enter as Patient (test)</button>
-          <button class="btn" id="enter-doctor">Enter as Doctor (test)</button>
+          <button class="btn secondary" id="enter-patient">Enter as Patient (test)</button>
+          <button class="btn secondary" id="enter-doctor">Enter as Doctor (test)</button>
         </div>
       </div>
     </div>`;
-    document.getElementById("enter-patient").onclick = () => { role = "patient"; tab = "dashboard"; audit("Patient", "Signed in (test)"); render(); };
-    document.getElementById("enter-doctor").onclick = () => { role = "doctor"; tab = "patients"; audit("Doctor (test)", "Signed in (test)"); render(); };
+    document.getElementById("enter-patient").onclick = () => { role = "patient"; tab = "dashboard"; audit("Patient", "Signed in (test entry)"); render(); };
+    document.getElementById("enter-doctor").onclick = () => { role = "doctor"; tab = "patients"; audit("Doctor (test)", "Signed in (test entry)"); render(); };
+    if (googleReady) {
+      const mount = () => Auth.renderGoogleButton(document.getElementById("google-signin"), Config,
+        s => { session = s; role = s.role; tab = role === "doctor" ? "patients" : "dashboard"; signInError = "";
+               audit(role === "doctor" ? "Doctor" : "Patient", "Signed in with Google (" + s.email + ")"); render(); },
+        msg => { signInError = msg; render(); });
+      if (!mount()) { // GIS script may still be loading
+        let tries = 0;
+        const iv = setInterval(() => { if (mount() || ++tries > 20) clearInterval(iv); }, 250);
+      }
+    }
   }
 
   function shell(title, tabs, body) {
+    const userChip = session
+      ? `<span class="user-chip">${session.picture ? `<img src="${esc(session.picture)}" alt="" referrerpolicy="no-referrer">` : ""}<span>${esc(session.name)}<br><small>${esc(session.email)} · ${esc(session.role)}</small></span></span>`
+      : `<span class="user-chip"><span>Test entry<br><small>${esc(role)} · seed data</small></span></span>`;
     app.innerHTML = `
     <header class="topbar"><div><h1>🩺 Digi Medic</h1><div class="sub">${esc(title)} · test build, seed data</div></div>
-      <button class="btn secondary" id="signout">Sign out</button></header>
+      <div class="row">${userChip}<button class="btn secondary" id="signout">Sign out</button></div></header>
     <main class="wrap">
       <div class="banner">🧪 Test mode — fictional seed data. Not for real medical records yet.</div>
       <nav class="tabs">${tabs.map(t => `<button data-tab="${t.id}" class="${tab === t.id ? "active" : ""}">${t.label}</button>`).join("")}</nav>
       ${body}
     </main>`;
-    document.getElementById("signout").onclick = () => { role = null; render(); };
+    document.getElementById("signout").onclick = () => {
+      audit(role === "doctor" ? "Doctor" : "Patient", "Signed out");
+      Auth.clearSession(); session = null; role = null; chatOpen = false; chatMessages = []; render();
+    };
     app.querySelectorAll("[data-tab]").forEach(b => b.onclick = () => { tab = b.dataset.tab; render(); });
   }
 
@@ -222,10 +254,53 @@
     if (open) open.onclick = () => { tab = "record"; audit("Doctor (test)", "Opened patient record"); render(); };
   }
 
+  /* ---------- agent chatbot (bottom-right, all signed-in views) ---------- */
+  function renderChat() {
+    let root = document.getElementById("chat-root");
+    if (!root) { root = document.createElement("div"); root.id = "chat-root"; document.body.appendChild(root); }
+    if (!role) { root.innerHTML = ""; return; }
+    if (!chatMessages.length) {
+      chatMessages.push({ from: "agent", text: "Hi, I'm the Digi Medic test agent. I read the data in this app and answer from it, citing values and dates. Ask me about glucose, HbA1c, meals, peaks, or the next test." });
+    }
+    const chips = Agent.suggestions(role, state);
+    root.innerHTML = `
+      ${chatOpen ? `
+      <section class="chat-panel" aria-label="Digi Medic agent chat">
+        <div class="chat-head"><div><strong>🤖 Digi Medic agent</strong><div class="small">Reads your app data · test agent, seed data</div></div>
+          <button class="chat-close" id="chat-close" aria-label="Close chat">✕</button></div>
+        <div class="chat-msgs" id="chat-msgs">
+          ${chatMessages.map(m => `<div class="chat-msg ${m.from}">${esc(m.text).replace(/\n/g, "<br>")}</div>`).join("")}
+        </div>
+        <div class="chat-chips">${chips.map(c => `<button class="chip" data-q="${esc(c)}">${esc(c)}</button>`).join("")}</div>
+        <form class="chat-form" id="chat-form">
+          <input id="chat-input" type="text" placeholder="Ask about your data…" autocomplete="off" aria-label="Ask the agent">
+          <button class="btn" type="submit">Send</button>
+        </form>
+        <p class="chat-disclaimer">${esc(Agent.DISCLAIMER)}</p>
+      </section>` : ""}
+      <button class="chat-fab" id="chat-fab" aria-label="${chatOpen ? "Close" : "Open"} agent chat">${chatOpen ? "✕" : "🤖"}</button>`;
+    const fab = document.getElementById("chat-fab");
+    fab.onclick = () => { chatOpen = !chatOpen; renderChat(); const i = document.getElementById("chat-input"); if (i) i.focus(); };
+    const close = document.getElementById("chat-close");
+    if (close) close.onclick = () => { chatOpen = false; renderChat(); };
+    const msgs = document.getElementById("chat-msgs");
+    if (msgs) msgs.scrollTop = msgs.scrollHeight;
+    const ask = q => {
+      if (!q.trim()) return;
+      chatMessages.push({ from: "user", text: q.trim() });
+      chatMessages.push({ from: "agent", text: Agent.answer(state, role, q) });
+      renderChat();
+      const i = document.getElementById("chat-input"); if (i) i.focus();
+    };
+    root.querySelectorAll("[data-q]").forEach(b => b.onclick = () => ask(b.dataset.q));
+    const form = document.getElementById("chat-form");
+    if (form) form.onsubmit = e => { e.preventDefault(); ask(document.getElementById("chat-input").value); };
+  }
+
   function render() {
-    if (!role) return signIn();
-    if (role === "patient") return renderPatient();
-    return renderDoctor();
+    if (!role) { signIn(); renderChat(); return; }
+    if (role === "patient") renderPatient(); else renderDoctor();
+    renderChat();
   }
   render();
 })();

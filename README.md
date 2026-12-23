@@ -6,8 +6,9 @@ against glucose, and share access with your doctor only under explicit, revocabl
 consent — with a full audit trail.
 
 > 🧪 **Test build — seed data only.** This version runs entirely in the browser with
-> fictional data. Do **not** enter real medical data yet. Authentication is a mock of
-> the planned design. See [PRODUCT-PLAN.md](PRODUCT-PLAN.md) for the full plan,
+> fictional data. Do **not** enter real medical data yet. Google sign-in code is complete
+> and activates with a free OAuth Client ID — see
+> [SETUP-GOOGLE-SIGNIN.md](SETUP-GOOGLE-SIGNIN.md). See [PRODUCT-PLAN.md](PRODUCT-PLAN.md) for the full plan,
 > security model, and roadmap.
 
 ## Try it
@@ -28,8 +29,12 @@ Or just open `index.html` in a browser.
 
 ## What to test
 
-1. **Sign-in screen** — planned OIDC (Google/Apple) + email/passkey, invite-only.
-   For testing, enter as **Patient** or **Doctor** (build-phase test account).
+1. **Sign-in with Google (Gmail)** — real Google Identity Services flow,
+   invite-only allowlist in `config.js` (patient Gmail pre-listed; add the
+   doctor test Gmail). One-time activation:
+   [SETUP-GOOGLE-SIGNIN.md](SETUP-GOOGLE-SIGNIN.md) (~5 min, paste Client ID
+   into `config.js`). Until then, clearly-labelled **test entry** as Patient
+   or Doctor remains available. Non-allowlisted Gmails are rejected.
 2. **Patient dashboard** — trendline cards that behave honestly by data-point count:
    0 points = empty state, 1 = value against reference band, 2 = dots + dashed
    connector + delta ("not yet a trend"), 3+ = full trendline. Next test date and a
@@ -38,7 +43,13 @@ Or just open `index.html` in a browser.
    **verification** and only enter trends after you confirm. (File names containing
    `lipid` or `bp` extract different parameters.)
 4. **Meals** — log a meal with its glucose peak; peaks above 200 mg/dL are flagged.
-5. **Access & audit** — revoke doctor access, then sign in as Doctor: the record is
+5. **🤖 Agent chatbot (bottom-right, every view)** — tap the floating button
+   and ask about the app's data: “Latest HbA1c?”, “Any peaks above 200?”,
+   “When is my next test?”, “Give me a summary.” Answers are grounded in
+   current state (including meals/uploads you add), cite values + dates, and
+   admit missing data (try “LDL?”). As Doctor with consent revoked, the agent
+   refuses patient-data answers. It never diagnoses or advises doses.
+6. **Access & audit** — revoke doctor access, then sign in as Doctor: the record is
    blocked. Grant it back and the doctor sees the patient list with
    attention-needed/stable categorisation (with reasons), historical summary,
    test results, and prescriptions. Every action lands in the patient-visible audit log.
@@ -54,8 +65,8 @@ data-layer boundary (`data.js`) where production services slot in.
 | Structured values | Browser `localStorage` seed | PostgreSQL (Supabase, Mumbai region) + row-level security |
 | Report/prescription files | File name only | Encrypted object storage (S3-compatible), signed URLs — never DB blobs |
 | Extraction | `mockExtract()` | OCR + structured extraction, human verification before trends |
-| Agent summary | `agentSummary()` mock | Grounded agent: tools for exact numbers, RAG over guidelines with citations; no diagnosis/dose changes |
-| Auth | Role switch mock | OIDC (Google/Apple) + passkey/email fallback, invite-only, MFA mandatory for doctor |
+| Agent | `agent.js` grounded chat responder + `agentSummary()` mock | Grounded agent: tools for exact numbers, RAG over guidelines with citations; no diagnosis/dose changes |
+| Auth | Google sign-in (GIS ID token, allowlist in `config.js`) + test entry; client-side token decode, test-phase only | OIDC (Google/Apple) + passkey/email fallback, invite-only, MFA mandatory for doctor |
 | Authorisation | Consent flag in state | RBAC + consent-grant check on every request + Postgres RLS + audit log |
 | Mobile | Responsive web | Native iOS (Swift/SwiftUI, HealthKit) after web MVP proves out |
 
@@ -80,5 +91,9 @@ data-layer boundary (`data.js`) where production services slot in.
 - `index.html` — entry page
 - `styles.css` — mobile-responsive styling
 - `data.js` — data layer + seed data + mock extraction/agent/triage (swap points documented)
-- `app.js` — patient & doctor UI
+- `app.js` — patient & doctor UI + agent chat widget
+- `agent.js` — grounded chatbot responder (reads current state, consent-aware)
+- `auth.js` — Google Identity Services sign-in, session, allowlist role mapping
+- `config.js` — Google Client ID + invite allowlist (edit this to activate)
+- `SETUP-GOOGLE-SIGNIN.md` — one-time Google OAuth setup steps
 - `PRODUCT-PLAN.md` — full product plan
