@@ -214,6 +214,113 @@ check("report date parsing: labelled, day-first, month names", () => {
   assert.strictEqual(Extract.parseDateIn("Date: December 3, 2026"), "2026-12-03");
   assert.strictEqual(Extract.parseDateIn("no date at all"), null);
 });
+check("HbA1c picking: eAG and reference range never win over the % result", () => {
+  const cases = [
+    "HbA1c 5.6 % Estimated Average Glucose 114 mg/dL (Ref 4.0-5.6)",
+    "Estimated Average Glucose 114 mg/dL\nHbA1c (NGSP) 5.6 %",
+    "HbA1c (NGSP) 5.6 % (Ref 4.0-5.6)",
+    "Glycated haemoglobin 5.6 % Reference Range 4.0 - 5.6",
+    "HbA1c Reference Range 4.0-5.6 Result 5.6 %",
+    "HbA1c % 4.0-5.6 5.6",
+    "HbA1c <5.7 Normal 5.7-6.4 Prediabetes >=6.5 Diabetes\nHbA1c 5.6 %",
+    "HbA1c Previous 7.9 % Current Result 5.6 %",
+    "Diabetes HbA1c target <7.0 %\nHbA1c 5.6 %"
+  ];
+  for (const text of cases) {
+    const r = Extract.parseMedicalText(text);
+    const h = r.extracted.find(e => e.parameterId === "hba1c");
+    assert.ok(h, text);
+    assert.strictEqual(h.value, 5.6, text);
+  }
+});
+check("HbA1c IFCC mmol/mol converts to NGSP % with a note", () => {
+  const r = Extract.parseMedicalText("HbA1c (IFCC) 38 mmol/mol");
+  const h = r.extracted.find(e => e.parameterId === "hba1c");
+  assert.ok(Math.abs(h.value - 5.63) < 0.01, h.value);
+  assert.ok(h.note.includes("IFCC"));
+  // Both printed: the exact NGSP % wins over the converted value.
+  const r2 = Extract.parseMedicalText("HbA1c 38 mmol/mol (5.6 %)");
+  assert.strictEqual(r2.extracted.find(e => e.parameterId === "hba1c").value, 5.6);
+});
+check("table layouts: value column before range column, glucose ranges skipped", () => {
+  const text = [
+    "Investigation Result Unit Reference Range",
+    "HbA1c 5.4 % 4.0-5.6",
+    "Fasting Blood Sugar 88 mg/dL 70-110",
+    "Fasting Blood Sugar Reference 70-110 Result 88 mg/dL"
+  ].join("\n");
+  const byId = Object.fromEntries(Extract.parseMedicalText(text).extracted.map(e => [e.parameterId, e]));
+  assert.strictEqual(byId.hba1c.value, 5.4);
+  assert.strictEqual(byId.glucose.value, 88);
+  const mmol = Extract.parseMedicalText("FBS 5.1 mmol/L");
+  assert.ok(Math.abs(mmol.extracted[0].value - 91.88) < 0.1);
+  assert.ok(mmol.extracted[0].note.includes("mmol/L"));
+});
+check("neighbouring analytes do not steal values (Non-HDL, ratio, urine ACR)", () => {
+  const text = [
+    "Non-HDL Cholesterol 130 mg/dL",
+    "HDL Cholesterol 48 mg/dL",
+    "LDL/HDL Ratio 2.1",
+    "LDL Cholesterol 101 mg/dL",
+    "Urine Albumin Creatinine Ratio 45 mg/g",
+    "Serum Creatinine 0.9 mg/dL",
+    "Systolic Blood Pressure 118 mmHg Diastolic 76 mmHg"
+  ].join("\n");
+  const byId = Object.fromEntries(Extract.parseMedicalText(text).extracted.map(e => [e.parameterId, e]));
+  assert.strictEqual(byId.hdl.value, 48);
+  assert.strictEqual(byId.ldl.value, 101);
+  assert.strictEqual(byId.creatinine.value, 0.9);
+  assert.strictEqual(byId.bp.value, 118);
+});
+check("verify warnings: outside printed reference range; debug shows what was read", () => {
+  const r = Extract.parseMedicalText("HbA1c 9.8 % (Ref 4.0-5.6)", { fileName: "report.pdf" });
+  const h = r.extracted[0];
+  assert.strictEqual(h.value, 9.8);
+  assert.ok(h.warning.includes("outside the reference range"));
+  assert.strictEqual(h.refRange.text, "4.0-5.6");
+  assert.ok(r.debugText.includes("report.pdf"));
+  assert.ok(r.debugText.includes("HbA1c: 9.8 %"));
+  assert.ok(r.debugText.includes("HbA1c 9.8 % (Ref 4.0-5.6)"));
+  // Interpretation bands on later lines do not create false warnings.
+  const ok = Extract.parseMedicalText("HbA1c 5.4 %\nInterpretation: Normal <5.7 Prediabetes 5.7-6.4");
+  assert.strictEqual(ok.extracted[0].warning, "");
+});
+
+check("regression: result-table rows beat interpretation text (B12, impaired range)", () => {
+  // Anonymised pattern of a real failure: HbA1c was populated as 12 from
+  // "vitamin B12" in interpretation prose and fasting glucose as 100 from
+  // an "Impaired fasting glucose: 100 - 126" reference interval, while the
+  // actual result-table rows and the report date were missed.
+  const text = [
+    "Sample Collected : 02/Nov/2026  Report Generated : 02/Nov/2026",
+    "Hba1c (Glycosylated Hemoglobin) 5.40 % 4.2 - 5.7",
+    "Average Estimated Glucose 108.20 mg/dl",
+    "Glucose, Fasting 91.2 mg/dl 70 - 100",
+    "Creatinine 0.71 mg/dl",
+    "TSH 3.21 mIU/L",
+    "Interpretation: High values of HbA1c may be caused due to iron deficiency, vitamin B12 deficiency.",
+    "Impaired fasting glucose(Prediabetes) : 100 - 126 mg/dl"
+  ].join("\n");
+  const r = Extract.parseMedicalText(text);
+  const byId = Object.fromEntries(r.extracted.map(e => [e.parameterId, e]));
+  assert.strictEqual(r.reportDate, "2026-11-02");
+  assert.strictEqual(byId.hba1c.value, 5.4);
+  assert.strictEqual(byId.hba1c.date, "2026-11-02");
+  assert.strictEqual(byId.glucose.value, 91.2);
+  assert.strictEqual(byId.creatinine.value, 0.71);
+  assert.strictEqual(byId.tsh.value, 3.21);
+  assert.ok(byId.hba1c.snippet.includes("5.40 %"));
+  // Interpretation-only text populates nothing.
+  for (const prose of [
+    "High values of HbA1c may be caused due to iron deficiency, vitamin B12 deficiency",
+    "Impaired fasting glucose(Prediabetes) : 100 - 126 mg/dl"
+  ]) {
+    assert.strictEqual(Extract.parseMedicalText(prose).extracted.length, 0, prose);
+  }
+  assert.strictEqual(Extract.parseDateIn("Report Generated : 02/Nov/2026"), "2026-11-02");
+  assert.strictEqual(Extract.parseDateIn("Sample Collected: 02-Nov-2026"), "2026-11-02");
+});
+
 check("prescription text counts as medical details with no invented labs", () => {
   const r = Extract.parseMedicalText("Rx\nTab. Metformin 500 mg twice daily after food\nDr. Sharma");
   assert.strictEqual(r.ok, true);

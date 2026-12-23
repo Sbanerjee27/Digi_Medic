@@ -58,7 +58,15 @@ Or just open `index.html` in a browser.
    line it came from and the report date, and only enter trends after you
    confirm. A file with no medical details is rejected — *"The file uploaded
    doesn't have medical details"* — and nothing is recorded; values are never
-   invented. Photos and scanned/image-only PDFs can't be read yet (no OCR in
+   invented. The parser scores every number near a label and rejects
+   reference-range bounds, thresholds, estimated-average-glucose (mg/dL)
+   next to HbA1c %, previous-result values and dates, converting IFCC
+   mmol/mol to NGSP % when needed; the verify screen highlights each value
+   with its source line, warns when it sits outside the reference range
+   printed in the report, requires an explicit "I checked these values"
+   tick, and offers **Copy extraction debug** (the exact lines read, copied
+   by the user — never uploaded) for reporting a wrong pick. Photos and
+   scanned/image-only PDFs can't be read yet (no OCR in
    this static build): the app says so and offers **manual entry** instead.
    OCR arrives with the Phase 2 backend. The same reading/rejection applies
    to the onboarding upload.

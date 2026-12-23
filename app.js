@@ -18,6 +18,8 @@
   let tab = role === "doctor" ? "patients" : "dashboard";
   let pendingUpload = null; // {fileName, extracted:[...], reportDate, isPrescription}
   let uploadError = "";
+  let lastDebug = ""; // copyable extraction debug from the last read file
+  let debugCopied = "";
   let uploadReading = false;
   let manualEntry = false; // reports tab manual-entry form open
   let signInError = "";
@@ -87,11 +89,44 @@
   }
   function verifyFieldsHtml(extracted, prefix) {
     return extracted.map((e, i) => `
-      <label>${esc(e.label)} (${esc(e.unit)})</label>
+    <div class="verify-item">
+      <div class="verify-head"><strong>${esc(e.label)}</strong>
+        <span class="verify-value">${esc(e.value)} <span>${esc(e.unit)}</span></span></div>
+      ${e.warning ? `<div class="banner warn-banner" role="alert">⚠️ ${esc(e.warning)}</div>` : ""}
+      ${e.note ? `<p class="muted small">${esc(e.note)}</p>` : ""}
+      ${e.refRange ? `<p class="muted small">Reference range printed in your report: ${esc(e.refRange.text)} ${esc(e.unit)}</p>` : ""}
+      ${e.snippet ? `<p class="source-snippet">From your file: “${esc(e.snippet)}”</p>` : `<p class="muted small">Entered manually by you.</p>`}
+      <label>${esc(e.label)} (${esc(e.unit)}) — edit this if it doesn't match your report</label>
       <input type="number" step="any" id="${prefix}-verify-${i}" value="${e.value}">
       <label>Reading date</label>
       <input type="date" id="${prefix}-date-${i}" value="${esc(e.date || today())}" max="${today()}">
-      ${e.snippet ? `<p class="muted small">From your file: “${esc(e.snippet)}”</p>` : `<p class="muted small">Entered manually by you.</p>`}`).join("");
+    </div>`).join("");
+  }
+  /* Explicit check-before-confirm + copyable debug (what the agent read).
+     Debug is copied by the user and shared by them — never uploaded. */
+  function verifyConfirmHtml(prefix, debugText) {
+    return `<label class="confirm-check"><input type="checkbox" id="${prefix}-checked">
+      I checked these values against my report</label>
+      ${debugText ? `<button type="button" class="btn secondary" id="${prefix}-copy-debug" style="margin-top:8px">📋 Copy extraction debug</button>
+      <p class="muted small">If a value looks wrong, copy this and send it to Buddy — it shows the exact lines the agent read. It contains report text, so share only with someone you trust.</p>` : ""}
+      ${debugCopied ? `<p class="muted small" role="status">${esc(debugCopied)}</p>` : ""}`;
+  }
+  function wireCopyDebug(prefix, debugText) {
+    const btn = document.getElementById(prefix + "-copy-debug");
+    if (!btn || !debugText) return;
+    btn.onclick = () => {
+      const done = () => { debugCopied = "Extraction debug copied ✅ Paste it to Buddy."; btn.textContent = "📋 Copied ✅ — paste it to Buddy"; };
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(debugText).then(done).catch(() => fallbackCopy(debugText, done));
+      } else fallbackCopy(debugText, done);
+    };
+  }
+  function fallbackCopy(text, done) {
+    const ta = document.createElement("textarea");
+    ta.value = text; ta.style.position = "fixed"; ta.style.opacity = "0";
+    document.body.appendChild(ta); ta.select();
+    try { document.execCommand("copy"); } catch (e) {}
+    document.body.removeChild(ta); done();
   }
   function readVerifyFields(extracted, prefix) {
     return extracted.map((e, i) => {
@@ -282,7 +317,7 @@
         <p class="muted small">PDF or image, at least one file. On upload the agent reads the file: text-based PDFs are parsed in your browser and only values actually found in the document are shown for verification. If the file has no medical details it is rejected — nothing is invented. Photos/scanned PDFs can't be read yet (OCR in Phase 2); use manual entry for those.</p>
         ${onboardingReading ? `<div class="notice" role="status">🤖 Reading your file…</div>` : ""}
         ${onboarding && onboarding.fileName ? `<div class="notice"><strong>${esc(onboarding.fileName)}</strong> — medical details found ✅
-          ${extracted.length ? "<br>Values read from your file — verify before continuing:" + verifyFieldsHtml(extracted, "ob")
+          ${extracted.length ? "<br>Values read from your file — verify before continuing:" + verifyFieldsHtml(extracted, "ob") + verifyConfirmHtml("ob", onboarding.debugText)
             : "<br>Prescription details found; no lab values to add to trends."}</div>` : ""}
         <button type="button" class="btn secondary" id="ob-manual-toggle" style="width:100%;margin-top:8px">${onboardingManual ? "Hide manual entry" : "Enter values manually instead"}</button>
         ${onboardingManual ? manualValuesHtml("ob") : ""}
@@ -328,16 +363,19 @@
           onboarding = {
             fileName: chosen.name, fileKind: keep.kind,
             extracted: result.extracted, reportDate: result.reportDate,
-            isPrescription: result.isPrescription
+            isPrescription: result.isPrescription, debugText: result.debugText || ""
           };
+          lastDebug = result.debugText || "";
           onboardingError = "";
         } else {
           onboarding = null;
           onboardingError = result.message;
+          lastDebug = result.debugText || "";
         }
         renderOnboarding(); restoreTyped(keep);
       });
     };
+    if (onboarding) wireCopyDebug("ob", onboarding.debugText);
     document.getElementById("ob-manual-toggle").onclick = () => {
       const keep = keepTyped();
       onboardingManual = !onboardingManual;
@@ -349,6 +387,11 @@
     document.getElementById("ob-submit").onclick = () => {
       if (onboardingReading) { onboardingError = "Still reading your file — one moment."; return; }
       const chosenRole = (document.querySelector('input[name="ob-role"]:checked') || {}).value || "patient";
+      if (onboarding && onboarding.extracted && onboarding.extracted.length &&
+          !(document.getElementById("ob-checked") || {}).checked) {
+        onboardingError = "Please check the values read from your file against your report, edit any that are wrong, then tick \u201cI checked these values against my report\u201d.";
+        const keep0 = keepTyped(); renderOnboarding(); restoreTyped(keep0); return;
+      }
       const manual = onboardingManual ? readManualValues("ob") : [];
       const usingManual = !onboarding && manual.length > 0;
       const input = {
@@ -424,14 +467,17 @@
     if (pendingUpload) {
       verify = `<div class="card"><h2>Verify values read from your file</h2>
         <p class="muted">From <strong>${esc(pendingUpload.fileName)}</strong>${pendingUpload.reportDate ? " · report date " + esc(pendingUpload.reportDate) : ""}. Only values actually found in the document are shown, with the line each came from. Nothing enters your trends until you confirm.</p>
-        ${pendingUpload.extracted.length ? verifyFieldsHtml(pendingUpload.extracted, "up")
+        ${pendingUpload.extracted.length ? verifyFieldsHtml(pendingUpload.extracted, "up") + verifyConfirmHtml("up", pendingUpload.debugText)
           : "<p class=\"muted\">Prescription details found; no lab values to add to trends.</p>"}
-        <div class="row"><button class="btn" id="confirm-upload">Confirm &amp; add to trends</button>
+        <div class="row"><button class="btn" id="confirm-upload" ${pendingUpload.extracted.length ? "disabled" : ""}>Confirm &amp; add to trends</button>
         <button class="btn secondary" id="cancel-upload">Discard</button></div></div>`;
     }
     return `${verify}
     <div class="card"><h2>Upload test report / prescription</h2>
       ${uploadError ? `<div class="banner error-banner" role="alert">${esc(uploadError)}</div>` : ""}
+      ${uploadError && lastDebug ? `<button type="button" class="btn secondary" id="err-copy-debug">📋 Copy extraction debug</button>
+      <p class="muted small">Shows the exact lines the agent read — copy and send to Buddy if this looks wrong. Contains report text; share only with someone you trust.</p>
+      ${debugCopied ? `<p class="muted small" role="status">${esc(debugCopied)}</p>` : ""}` : ""}
       ${uploadReading ? `<div class="notice" role="status">🤖 Reading your file…</div>` : ""}
       <p class="muted">The agent reads the file before accepting it. Text-based PDFs are parsed in your browser; only values found in the document reach verification. A file without medical details is rejected and nothing is recorded. Photos/scanned PDFs can't be read yet (OCR in Phase 2) — use manual entry for those.</p>
       <label>Document type</label>
@@ -581,16 +627,25 @@
           pendingUpload = {
             fileName: chosen.name, kind,
             extracted: result.extracted, reportDate: result.reportDate,
-            isPrescription: result.isPrescription
+            isPrescription: result.isPrescription, debugText: result.debugText || ""
           };
+          lastDebug = result.debugText || ""; debugCopied = "";
           uploadError = "";
         } else {
           // Rejected/unreadable: no record, no trend change.
           pendingUpload = null;
           uploadError = result.message;
+          lastDebug = result.debugText || ""; debugCopied = "";
         }
         render();
       });
+    };
+    if (pendingUpload) wireCopyDebug("up", pendingUpload.debugText);
+    wireCopyDebug("err", lastDebug);
+    const checkedBox = document.getElementById("up-checked");
+    if (checkedBox) checkedBox.onchange = () => {
+      const c = document.getElementById("confirm-upload");
+      if (c) c.disabled = !checkedBox.checked;
     };
     const confirm = document.getElementById("confirm-upload");
     if (confirm) confirm.onclick = () => {
