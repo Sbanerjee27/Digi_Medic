@@ -5,6 +5,7 @@
   const Agent = window.DigiMedicAgent;
   const Profile = window.DigiMedicProfile;
   const MealAgent = window.DigiMedicMealAgent;
+  const FoodVision = window.DigiMedicFoodVision;
   const Extract = window.DigiMedicExtract;
   const Config = window.DigiMedicConfig || { GOOGLE_CLIENT_ID: "", ALLOWLIST: { patient: [], doctor: [] } };
   let state = D.loadState();
@@ -25,6 +26,7 @@
   let mealPhoto = null; // {dataUrl, fileName}
   let mealItems = {}; // foodId -> portions (user-confirmed from photo)
   let mealAssessment = null; // MealAgent.assessMeal result (editable autofill)
+  let mealVision = null; // {status:"loading"|"done"|"failed", progress, predictions, message}
   let chatOpen = false;
   let chatMessages = []; // {from:"user"|"agent", text}
   const app = document.getElementById("app");
@@ -198,7 +200,7 @@
     document.getElementById("signout").onclick = () => {
       audit(role === "doctor" ? "Doctor" : "Patient", "Signed out");
       Auth.clearSession(); session = null; role = null; identity = null; profile = null; onboarding = null;
-      mealPhoto = null; mealItems = {}; mealAssessment = null;
+      mealPhoto = null; mealItems = {}; mealAssessment = null; mealVision = null;
       chatOpen = false; chatMessages = []; render();
     };
     app.querySelectorAll("[data-tab]").forEach(b => b.onclick = () => { tab = b.dataset.tab; render(); });
@@ -389,20 +391,28 @@
     const a = mealAssessment;
     const selected = Object.keys(mealItems).filter(id => mealItems[id] > 0);
     return `<div class="card"><h2>📷 Meal photo agent</h2>
-      <p class="muted">Add a photograph of your meal. The agent autofills carbs/protein and writes a recommendation if the meal is not ideal for your peaks-below-200 target.</p>
+      <p class="muted">Add a photograph of your meal. The agent identifies the food from the photo, autofills approximate carbs/protein, and writes a recommendation if the meal is not ideal for your peaks-below-200 target.</p>
       <label>Meal photograph</label>
       <input type="file" id="meal-photo" accept="image/*" capture="environment">
       ${mealPhoto ? `<img class="meal-photo-preview" src="${mealPhoto.dataUrl}" alt="Meal photograph preview">
         <p class="muted small">${esc(mealPhoto.fileName)} · stored downscaled in this browser for the test build (Phase 2: encrypted object storage).</p>` : ""}
-      <label>Confirm what's in the photo (tap items, set portions)</label>
+      <label>Or correct it manually (tap items, set portions)</label>
       <div class="food-chips">
         ${MealAgent.FOODS.map(f => `<span class="food-chip ${mealItems[f.id] ? "selected" : ""}">
           <button type="button" data-food="${f.id}">${esc(f.label)}</button>
           ${mealItems[f.id] ? `<input type="number" min="0.5" step="0.5" value="${mealItems[f.id]}" data-portions="${f.id}" aria-label="Portions of ${esc(f.label)}">` : ""}
         </span>`).join("")}
       </div>
-      <p class="muted small">Honest test-build note: no vision model is connected yet, so the agent calculates from the items <em>you</em> confirm — it never fakes recognising food from pixels. A real vision model plugs into the same autofill in Phase 2.</p>
-      <button class="btn" id="assess-meal" ${mealPhoto ? "" : "disabled"}>🤖 Assess meal &amp; autofill</button>
+      <p class="muted small">Identification runs free, on your phone — an open CLIP vision model in your browser, no paid API, and your photo never leaves the device. First Assess downloads the model (~${FoodVision ? FoodVision.MODEL_DOWNLOAD_MB : 89} MB, one time, then cached; use Wi-Fi). Macros are approximate — edit portions/values if wrong.</p>
+      <button class="btn" id="assess-meal" ${mealPhoto && !(mealVision && mealVision.status === "loading") ? "" : "disabled"}>${mealVision && mealVision.status === "loading" ? "🤖 Identifying food…" : "🤖 Identify food &amp; autofill"}</button>
+      ${mealVision && mealVision.status === "loading" ? `<div class="notice" style="margin-top:10px">🤖 ${esc(mealVision.message || "Loading the free in-browser vision model…")}${mealVision.progress ? ` ${mealVision.progress}%` : ""}</div>` : ""}
+      ${mealVision && mealVision.status === "failed" ? `<div class="notice" style="margin-top:10px">⚠️ ${esc(mealVision.message)}</div>` : ""}
+      ${mealVision && mealVision.status === "done" && mealVision.predictions && mealVision.predictions.length ? `<div class="notice" style="margin-top:10px">
+        <strong>Identified: ${esc(MealAgent.FOODS.find(f => f.id === mealVision.predictions[0].id).label)}</strong>
+        <span class="pill info">${Math.round(mealVision.predictions[0].score * 100)}% confidence${mealVision.predictions[0].score < 0.25 ? " — low, please check" : ""}</span><br>
+        <span class="muted small">Not right? Tap the correct one:</span>
+        <div class="food-chips" style="margin-top:6px">${mealVision.predictions.slice(0, 4).map(p => `<span class="food-chip ${mealItems[p.id] ? "selected" : ""}"><button type="button" data-prediction="${p.id}">${esc(MealAgent.FOODS.find(f => f.id === p.id).label.split(" (")[0])} · ${Math.round(p.score * 100)}%</button></span>`).join("")}</div>
+      </div>` : ""}
       ${a && a.needsConfirmation ? `<div class="notice" style="margin-top:10px">${esc(a.message)}</div>` : ""}
       ${a && !a.needsConfirmation ? `<div class="notice" style="margin-top:10px">
         <strong>Agent estimate</strong> <span class="pill info">confidence: ${esc(a.confidence)}</span><br>
@@ -532,7 +542,7 @@
           let dataUrl = canvas.toDataURL("image/jpeg", 0.72);
           if (dataUrl.length > 350000) dataUrl = canvas.toDataURL("image/jpeg", 0.5); // size guard
           mealPhoto = { dataUrl, fileName: file.name };
-          mealAssessment = null;
+          mealAssessment = null; mealVision = null;
           render();
         };
         img.src = reader.result;
@@ -548,13 +558,49 @@
       mealItems[inp.dataset.portions] = Math.max(0.5, parseFloat(inp.value) || 1);
     });
     const assessBtn = document.getElementById("assess-meal");
-    if (assessBtn) assessBtn.onclick = () => {
-      const items = Object.keys(mealItems).map(id => ({ id, portions: mealItems[id] }));
-      mealAssessment = MealAgent.assessMeal({
-        items, fileName: mealPhoto ? mealPhoto.fileName : "", userConfirmed: items.length > 0
-      });
+    if (assessBtn) assessBtn.onclick = async () => {
+      if (!mealPhoto || !FoodVision) return;
+      mealVision = { status: "loading", progress: 0, message: "Loading the free in-browser vision model (first time ~" + FoodVision.MODEL_DOWNLOAD_MB + " MB, then cached)…" };
+      mealAssessment = null;
+      render();
+      try {
+        const predictions = await FoodVision.classifyPhoto(mealPhoto.dataUrl, (pct) => {
+          if (mealVision && mealVision.status === "loading") {
+            mealVision.progress = pct;
+            mealVision.message = "Downloading the free vision model (one time, then cached)…";
+            const btn = document.getElementById("assess-meal");
+            if (btn) btn.textContent = "🤖 Identifying food… " + pct + "%";
+          }
+        });
+        const top = predictions[0];
+        const food = MealAgent.FOODS.find(f => f.id === top.id);
+        mealVision = { status: "done", predictions };
+        mealItems = { [top.id]: 1 };
+        mealAssessment = MealAgent.assessMeal({
+          items: [{ id: top.id, portions: 1 }],
+          identified: { id: top.id, label: food.label, score: top.score, confidenceLabel: FoodVision.confidenceLabel(top.score) },
+          predictions
+        });
+      } catch (err) {
+        // Honest fallback: manual chips, never a fake identification.
+        mealVision = { status: "failed", message: "The in-browser vision model couldn't load (offline or unsupported browser), so I can't identify this photo right now. Tap the items you can see below and I'll calculate the macros — or reconnect and tap Identify again." };
+        const items = Object.keys(mealItems).map(id => ({ id, portions: mealItems[id] }));
+        mealAssessment = items.length ? MealAgent.assessMeal({ items, userConfirmed: true }) : null;
+      }
       render();
     };
+    app.querySelectorAll("[data-prediction]").forEach(b => b.onclick = () => {
+      const id = b.dataset.prediction;
+      const pred = mealVision && mealVision.predictions.find(p => p.id === id);
+      const food = MealAgent.FOODS.find(f => f.id === id);
+      mealItems = { [id]: 1 };
+      mealAssessment = MealAgent.assessMeal({
+        items: [{ id, portions: 1 }],
+        identified: pred ? { id, label: food.label, score: pred.score, confidenceLabel: FoodVision.confidenceLabel(pred.score) } : null,
+        userConfirmed: true
+      });
+      render();
+    });
     const addMeal = document.getElementById("add-meal");
     if (addMeal) addMeal.onclick = () => {
       const name = document.getElementById("meal-name").value.trim();
@@ -574,10 +620,11 @@
         photo: mealPhoto ? mealPhoto.dataUrl : null,
         items: Object.keys(mealItems).map(id => ({ id, portions: mealItems[id] })),
         macros,
+        identified: mealAssessment && mealAssessment.identified ? mealAssessment.identified : null,
         recommendation: recEl ? recEl.value.trim() : ""
       });
       audit("Patient", mealPhoto ? "Logged meal with photo (agent-assessed)" : "Logged meal");
-      mealPhoto = null; mealItems = {}; mealAssessment = null;
+      mealPhoto = null; mealItems = {}; mealAssessment = null; mealVision = null;
       D.saveState(state); render();
     };
     const revoke = document.getElementById("revoke");

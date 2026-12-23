@@ -68,20 +68,28 @@ Or just open `index.html` in a browser.
    stays invite-only for now (allowlist in `config.js`); opening it later =
    drop the allowlist check in `auth.js` so any verified Gmail signs in and
    onboards, keeping role assignment server-side.
-5. **Meals + 📷 meal-photo agent** — add a photograph of the meal, confirm the
-   items you see (quick chips + portions; filename hints pre-select), tap
-   **Assess meal & autofill**: the agent fills carbs/protein/calories/fat/fibre
-   and writes a **recommendation** when the meal is not ideal (high carb load,
-   low protein/fibre, refined items like nimki) — practical portion/pairing/
-   walk/swap advice, never insulin or dose advice. Every autofilled value is
-   editable before saving; saved meals show the photo thumbnail, macros,
-   recommendation, and peak flag vs the 200 mg/dL target. Honest limit: this
-   static site has no vision-model backend/API key, so the agent calculates
-   from your confirmed items + a built-in Indian-food nutrition table and
-   labels estimates + confidence — it never fakes recognising food from
-   pixels. Phase 2 plugs a vision model into the same autofill contract
-   (`POST /meal-assessments`, see `meal-agent.js`). Photos are downscaled
-   (max 800px JPEG, size-guarded) into browser storage for the test build.
+5. **Meals + 📷 meal-photo agent (free for lifetime)** — add a photograph
+   of the meal and tap **Identify food & autofill**: an open CLIP vision
+   model (`Xenova/clip-vit-base-patch32`, MIT-licensed weights) runs
+   **entirely in your browser** (Transformers.js + ONNX Runtime Web/WASM),
+   identifies the food from the photo itself (42 candidate foods, Indian
+   dishes included — jalebi/imarti, samosa, dosa, biryani…), shows its
+   confidence with tappable alternatives, and autofills approximate
+   carbs/protein/calories/fat/fibre plus a **recommendation** when the
+   meal is not ideal (high carb load, low protein/fibre, refined/sugary
+   items) — practical portion/pairing/walk/swap advice, never insulin or
+   dose advice. **Free for lifetime by design:** no paid API, no API key,
+   no card, no trial, no expiring free tier — and your photo never leaves
+   the device for identification. First Assess downloads the vision model
+   (~89 MB, one time, then browser-cached; candidate-label text embeddings
+   are precomputed and shipped in `food-vision.js`, so no text model is
+   downloaded). Every autofilled value/portion is editable before saving;
+   saved meals show the thumbnail, identified food + confidence, macros,
+   recommendation, and peak flag vs the 200 mg/dL target. If the model
+   can't load (offline/old browser), the app says so and falls back to
+   manual item chips — it never fakes an identification. Photos are
+   downscaled (max 800px JPEG, size-guarded) into browser storage for the
+   test build.
 6. **🤖 Agent chatbot (bottom-right, every view)** — tap the floating button
    and ask about the app's data: “Latest HbA1c?”, “Any peaks above 200?”,
    “When is my next test?”, “Give me a summary.” Answers are grounded in
@@ -105,7 +113,7 @@ data-layer boundary (`data.js`) where production services slot in.
 | Report/prescription files | File name only | Encrypted object storage (S3-compatible), signed URLs — never DB blobs |
 | Extraction | `extract.js`: pdf.js text extraction + lab-value parser, rejection of non-medical files, manual-entry fallback | OCR + structured extraction, human verification before trends |
 | Profiles/onboarding | `profile.js` localStorage registry keyed by Gmail | Supabase `profiles` table + RLS; files in encrypted object storage |
-| Meal photo agent | `meal-agent.js` confirmed-items estimator + nutrition table | Vision LLM assessment endpoint feeding the same editable autofill |
+| Meal photo agent | `food-vision.js` in-browser CLIP identification (open weights, free for lifetime, photo stays on device) + `meal-agent.js` nutrition table | Same in-browser model, optionally larger; no paid vision API |
 | Agent | `agent.js` grounded chat responder + `agentSummary()` mock | Grounded agent: tools for exact numbers, RAG over guidelines with citations; no diagnosis/dose changes |
 | Auth | Google sign-in (GIS ID token, allowlist in `config.js`) + test entry; client-side token decode, test-phase only | OIDC (Google/Apple) + passkey/email fallback, invite-only, MFA mandatory for doctor |
 | Authorisation | Consent flag in state | RBAC + consent-grant check on every request + Postgres RLS + audit log |
@@ -135,7 +143,8 @@ data-layer boundary (`data.js`) where production services slot in.
 - `app.js` — patient & doctor UI + agent chat widget
 - `agent.js` — grounded chatbot responder (reads current state, consent-aware)
 - `profile.js` — new-user onboarding: profile registry, validation, routing
-- `meal-agent.js` — meal-photo assessment: nutrition table, macros, recommendation
+- `meal-agent.js` — meal assessment: nutrition table, macros, recommendation
+- `food-vision.js` — in-browser CLIP food identification (free for lifetime, precomputed label embeddings)
 - `extract.js` — document reading: pdf.js text extraction, lab-value parser, non-medical-file rejection
 - `tests.js` — node tests (`node tests.js`)
 - `auth.js` — Google Identity Services sign-in, session, allowlist role mapping

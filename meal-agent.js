@@ -7,20 +7,13 @@
  * practical — portion, pairing, a post-meal walk, a swap — and never
  * insulin or dose advice.
  *
- * HONESTY / ARCHITECTURE: this static GitHub Pages site has no vision-LLM
- * backend and no API key, so the agent does NOT pretend to recognise food
- * from pixels. For this test release the estimator is transparent:
- *   1. the photo is previewed and stored (downscaled data URL, size-guarded;
- *      Phase 2: encrypted object storage, only a storage key in Postgres),
- *   2. the user confirms the main items with quick chips (or filename hints
- *      pre-select them), and picks portions,
- *   3. macros are computed from the built-in Indian-food nutrition table
- *      below, labelled as estimates with a confidence level, and every
- *      autofilled value stays editable before saving.
- * Phase 2 vision contract: POST /meal-assessments { imageRef } ->
- *   { items:[{label, portion, confidence}], macros:{carbsG,proteinG,...},
- *     recommendation, model } — the response feeds the same editable
- *   autofill UI, so nothing downstream changes.
+ * IDENTIFICATION: food-vision.js runs an open CLIP model entirely in the
+ * browser (free for lifetime — no paid API/key/trial; photo never leaves
+ * the device) and identifies the food from the photo itself. This module
+ * turns the identified item(s) into approximate macros from the built-in
+ * Indian-food nutrition table below, labelled as estimates with the
+ * model's confidence, and every autofilled value stays editable. Manual
+ * chips remain as correction/fallback if the model cannot load.
  */
 (function (global) {
   "use strict";
@@ -47,7 +40,30 @@
     { id: "bread",   label: "Bread (1 slice)",          carbs: 14, protein: 3,  calories: 80,  fat: 1,  fibre: 1, refined: true },
     { id: "nimki",   label: "Nimki (30 g)",             carbs: 18, protein: 2,  calories: 150, fat: 8,  fibre: 1, refined: true },
     { id: "samosa",  label: "Samosa (1)",               carbs: 25, protein: 4,  calories: 260, fat: 15, fibre: 2, refined: true },
-    { id: "sweet-tea", label: "Sweetened tea (1 cup)", carbs: 10, protein: 0,  calories: 50,  fat: 0,  fibre: 0, refined: true }
+    { id: "sweet-tea", label: "Sweetened tea (1 cup)", carbs: 10, protein: 0,  calories: 50,  fat: 0,  fibre: 0, refined: true, sugary: true },
+    { id: "jalebi",  label: "Jalebi/Imarti (2 pieces)", carbs: 38, protein: 1,  calories: 260, fat: 12, fibre: 0, refined: true, sugary: true },
+    { id: "gulab-jamun", label: "Gulab jamun (2)",      carbs: 36, protein: 3,  calories: 300, fat: 15, fibre: 0, refined: true, sugary: true },
+    { id: "rasgulla", label: "Rasgulla (2)",            carbs: 30, protein: 4,  calories: 180, fat: 2,  fibre: 0, sugary: true },
+    { id: "pakora",  label: "Pakora (100 g)",           carbs: 20, protein: 4,  calories: 280, fat: 18, fibre: 2, refined: true },
+    { id: "dosa",    label: "Dosa (1)",                 carbs: 35, protein: 5,  calories: 220, fat: 6,  fibre: 2 },
+    { id: "idli",    label: "Idli (2)",                 carbs: 30, protein: 4,  calories: 140, fat: 1,  fibre: 1 },
+    { id: "vada",    label: "Vada (2)",                 carbs: 20, protein: 4,  calories: 180, fat: 10, fibre: 2, refined: true },
+    { id: "upma",    label: "Upma (1 cup)",             carbs: 35, protein: 5,  calories: 230, fat: 8,  fibre: 3 },
+    { id: "poha",    label: "Poha (1 cup)",             carbs: 40, protein: 5,  calories: 250, fat: 8,  fibre: 3 },
+    { id: "khichdi", label: "Khichdi (1 plate)",        carbs: 50, protein: 10, calories: 350, fat: 8,  fibre: 6 },
+    { id: "paratha", label: "Paratha (1)",              carbs: 30, protein: 4,  calories: 220, fat: 10, fibre: 2, refined: true },
+    { id: "chole",   label: "Chole (1 cup)",            carbs: 35, protein: 10, calories: 300, fat: 12, fibre: 10 },
+    { id: "rajma",   label: "Rajma (1 cup)",            carbs: 35, protein: 11, calories: 290, fat: 8,  fibre: 11 },
+    { id: "butter-chicken", label: "Butter chicken (1 cup)", carbs: 10, protein: 25, calories: 350, fat: 22, fibre: 2 },
+    { id: "pav-bhaji", label: "Pav bhaji (1 plate)",    carbs: 45, protein: 8,  calories: 400, fat: 18, fibre: 6, refined: true },
+    { id: "momos",   label: "Momos (6)",                carbs: 35, protein: 8,  calories: 280, fat: 8,  fibre: 2 },
+    { id: "noodles", label: "Noodles (1 plate)",        carbs: 55, protein: 9,  calories: 420, fat: 14, fibre: 4, refined: true },
+    { id: "pizza",   label: "Pizza (1 slice)",          carbs: 36, protein: 12, calories: 285, fat: 10, fibre: 2, refined: true },
+    { id: "burger",  label: "Burger (1)",               carbs: 40, protein: 20, calories: 550, fat: 28, fibre: 2, refined: true },
+    { id: "fries",   label: "French fries (medium)",    carbs: 43, protein: 4,  calories: 365, fat: 17, fibre: 4, refined: true },
+    { id: "apple",   label: "Apple (1)",                carbs: 25, protein: 0,  calories: 95,  fat: 0,  fibre: 4 },
+    { id: "cake",    label: "Cake (1 slice)",           carbs: 45, protein: 4,  calories: 350, fat: 16, fibre: 1, refined: true, sugary: true },
+    { id: "ice-cream", label: "Ice cream (1 scoop)",    carbs: 24, protein: 3,  calories: 210, fat: 11, fibre: 0, sugary: true }
   ];
   var BY_ID = {};
   FOODS.forEach(function (f) { BY_ID[f.id] = f; });
@@ -56,7 +72,8 @@
     ["rice", "rice"], ["roti", "roti"], ["dal", "dal"], ["sabji", "sabji"],
     ["sabzi", "sabji"], ["egg", "egg"], ["chicken", "chicken"], ["fish", "fish"],
     ["paneer", "paneer"], ["nimki", "nimki"], ["biryani", "biryani"],
-    ["samosa", "samosa"], ["oats", "oats"], ["salad", "salad"], ["milk", "milk"]
+    ["samosa", "samosa"], ["oats", "oats"], ["salad", "salad"], ["milk", "milk"],
+    ["jalebi", "jalebi"], ["imarti", "jalebi"], ["dosa", "dosa"], ["idli", "idli"], ["pakora", "pakora"]
   ];
 
   function itemsFromFilename(fileName) {
@@ -110,6 +127,11 @@
       issues.push("low fibre (~" + macros.fibre + " g)");
       tips.push("add salad or a sabji portion for fibre before the carbs");
     }
+    var sugary = (items || []).filter(function (it) { return BY_ID[it.id] && BY_ID[it.id].sugary; });
+    if (sugary.length) {
+      issues.push("sugary item(s): " + sugary.map(function (it) { return BY_ID[it.id].label; }).join(", ") + " — fast sugar, expect a sharp rise");
+      tips.push("keep sweets to a small portion, ideally after a protein/fibre meal rather than on an empty stomach, and walk 10–15 minutes after");
+    }
     if (refined.length) {
       issues.push("refined item(s): " + refined.map(function (it) { return BY_ID[it.id].label; }).join(", "));
       tips.push("refined snacks like nimki/samosa spike late — swap for roasted chana, nuts, or curd when you can");
@@ -133,7 +155,7 @@
   function assessMeal(opts) {
     opts = opts || {};
     var items = (opts.items || []).filter(function (it) { return BY_ID[it.id] && Number(it.portions) > 0; });
-    var source = "user-confirmed items";
+    var source = opts.identified ? "identified from photo" : "user-confirmed items";
     if (!items.length && opts.fileName) {
       items = itemsFromFilename(opts.fileName);
       source = "filename hints";
@@ -142,7 +164,7 @@
       return {
         needsConfirmation: true,
         confidence: "none",
-        message: "I can't identify food from the photo alone in this test build (no vision model connected yet). Tap the items you can see in the photo and I'll calculate the macros and recommendation."
+        message: "I couldn't identify the food from this photo. Tap the items you can see in the photo and I'll calculate the macros and recommendation."
       };
     }
     var macros = estimateMacros(items);
@@ -155,8 +177,11 @@
       ideal: rec.ideal,
       issues: rec.issues,
       recommendation: rec.text,
-      confidence: opts.userConfirmed ? "medium (your confirmed items + nutrition table)" : "low (" + source + " — please confirm)",
-      estimateNote: "Estimated from confirmed items and a standard nutrition table — not a medical measurement. Edit any value before saving."
+      identified: opts.identified || null,
+      confidence: opts.identified
+        ? opts.identified.confidenceLabel + " (" + Math.round(opts.identified.score * 100) + "% model confidence)"
+        : (opts.userConfirmed ? "medium (your confirmed items + nutrition table)" : "low (" + source + " — please confirm)"),
+      estimateNote: "Approximate macros from the identified/confirmed items and a standard nutrition table — not a medical measurement. Edit any value or portion before saving."
     };
   }
 

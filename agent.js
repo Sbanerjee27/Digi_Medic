@@ -114,9 +114,9 @@
     }
     if (/(macro|protein|carb|calorie|recommend)/.test(q)) {
       var withMacros = state.meals.filter(function (m) { return m.macros; });
-      if (!withMacros.length) return "No meal has macro estimates yet. Add a meal photo in the Meals tab, confirm the items, and the meal agent will autofill carbs/protein and a recommendation.";
+      if (!withMacros.length) return "No meal has macro estimates yet. Add a meal photo in the Meals tab and tap Identify — the in-browser agent recognises the food and autofills approximate carbs/protein and a recommendation.";
       return "Meal macros & recommendations (estimates, editable before saving):\n" + withMacros.map(function (m) {
-        return "• " + m.date + " — " + m.name + (m.photo ? " 📷" : "") + ": ~" + m.macros.carbs + " g carbs, ~" + m.macros.protein +
+        return "• " + m.date + " — " + m.name + (m.photo ? " 📷" : "") + (m.identified ? " (identified from photo: " + m.identified.label + ", " + Math.round(m.identified.score * 100) + "% confidence)" : "") + ": ~" + m.macros.carbs + " g carbs, ~" + m.macros.protein +
           " g protein, ~" + m.macros.calories + " kcal" +
           (m.recommendation ? "\n  Recommendation: " + m.recommendation : "");
       }).join("\n");

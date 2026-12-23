@@ -10,6 +10,13 @@
 </head>
 <body>
 <div id="app"></div>
+<script type="importmap">
+{"imports":{
+  "@huggingface/transformers":"https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.7.2/dist/transformers.web.js",
+  "onnxruntime-web":"https://cdn.jsdelivr.net/npm/onnxruntime-web@1.22.0/dist/ort.all.bundle.min.mjs",
+  "onnxruntime-common":"https://cdn.jsdelivr.net/npm/onnxruntime-common@1.22.0/dist/esm/index.js"
+}}
+</script>
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 <script src="config.js"></script>
@@ -17,6 +24,7 @@
 <script src="extract.js"></script>
 <script src="profile.js"></script>
 <script src="meal-agent.js"></script>
+<script src="food-vision.js"></script>
 <script src="agent.js"></script>
 <script src="auth.js"></script>
 <script src="app.js"></script>

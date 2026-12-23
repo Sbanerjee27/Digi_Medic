@@ -5,6 +5,7 @@ const Profile = require("./profile.js");
 const Meal = require("./meal-agent.js");
 const Agent = require("./agent.js");
 const Extract = require("./extract.js");
+const FoodVision = require("./food-vision.js");
 
 let passed = 0;
 function check(name, fn) { fn(); passed++; console.log("✓", name); }
@@ -112,10 +113,40 @@ check("balanced meal is ideal", () => {
   assert.strictEqual(a.ideal, true);
   assert.ok(a.recommendation.includes("balanced"));
 });
-check("photo with no confirmed items asks, never fakes recognition", () => {
+check("photo with no identified/confirmed items asks, never fakes recognition", () => {
   const a = Meal.assessMeal({ items: [], fileName: "IMG_1234.jpg" });
   assert.strictEqual(a.needsConfirmation, true);
-  assert.ok(a.message.includes("can't identify"));
+  assert.ok(a.message.includes("couldn't identify"));
+});
+check("jalebi macros + sugary recommendation, no dose advice", () => {
+  const a = Meal.assessMeal({
+    items: [{ id: "jalebi", portions: 1 }],
+    identified: { id: "jalebi", label: "Jalebi/Imarti (2 pieces)", score: 0.44, confidenceLabel: "medium" }
+  });
+  assert.deepStrictEqual(a.macros, { carbs: 38, protein: 1, calories: 260, fat: 12, fibre: 0 });
+  assert.strictEqual(a.ideal, false);
+  assert.ok(a.recommendation.includes("sugary"));
+  assert.ok(a.confidence.includes("44%"));
+  assert.ok(!/insulin|dose/i.test(a.recommendation));
+});
+check("every vision candidate maps to a nutrition-table food", () => {
+  const ids = new Set(Meal.FOODS.map(f => f.id));
+  for (const c of FoodVision.CANDIDATES) assert.ok(ids.has(c.id), c.id);
+  assert.ok(FoodVision.CANDIDATES.some(c => c.id === "jalebi"));
+});
+check("vision scoring: synthetic jalebi-like vector ranks jalebi first", () => {
+  // Use the shipped jalebi prompt embedding itself as the "image" vector:
+  // scoring must return jalebi top with the highest score.
+  const vectors = FoodVision.decodeEmbeddings(
+    require("fs").readFileSync(__dirname + "/food-vision.js", "utf8").match(/PROMPT_EMBEDDINGS_B64 = "([^"]+)"/)[1],
+    FoodVision.CANDIDATES.reduce((n, c) => n + c.prompts.length, 0),
+    FoodVision.EMBED_DIM);
+  const preds = FoodVision.scoreImage(Array.from(vectors[0]), vectors);
+  assert.strictEqual(preds[0].id, "jalebi");
+  assert.ok(preds[0].score > preds[1].score);
+  assert.strictEqual(FoodVision.confidenceLabel(0.6), "high");
+  assert.strictEqual(FoodVision.confidenceLabel(0.3), "medium");
+  assert.strictEqual(FoodVision.confidenceLabel(0.1), "low");
 });
 
 /* --- chatbot answers about photo meals --- */
