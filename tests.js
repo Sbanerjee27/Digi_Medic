@@ -473,4 +473,128 @@ check("returning user: profile + workspace persist, route is dashboard", () => {
   assert.strictEqual(Profile.routeFor("brand.new@gmail.com", store), "onboarding");
 });
 
+
+/* --- delete / edit records (patient-owned, doctor read-only) --- */
+check("delete reading removes it from trends, summary, chatbot and audit-logs it", () => {
+  const store = memStorage();
+  const ws = Data.loadState("del@gmail.com", { storage: store });
+  const h = ws.parameters.find(p => p.id === "hba1c");
+  h.points.push({ id: "wrong", date: "2026-12-23", value: 12 });
+  h.points.push({ id: "right", date: "2026-10-14", value: 5.3 });
+  Data.saveState(ws, "del@gmail.com", store);
+  const r = Data.deleteReading(ws, "hba1c", "wrong", "patient");
+  assert.strictEqual(r.ok, true);
+  assert.strictEqual(r.remaining, 1);
+  assert.deepStrictEqual(h.points.map(p => p.value), [5.3]);
+  assert.ok(ws.audit[0].action.includes("Deleted reading: HbA1c 12 %"));
+  assert.ok(!Data.agentSummary(ws).join(" ").includes("12%"));
+  assert.ok(!Agent.answer(ws, "patient", "Latest HbA1c?").includes("12"));
+  assert.strictEqual(Data.deleteReading(ws, "hba1c", "missing", "patient").ok, false);
+});
+check("edit reading changes value/date, re-sorts, validates, audit-logs", () => {
+  const ws = Data.emptyState("E", 30);
+  const g = ws.parameters.find(p => p.id === "glucose");
+  g.points.push({ id: "a", date: "2026-12-23", value: 100 });
+  g.points.push({ id: "b", date: "2026-11-01", value: 95 });
+  const r = Data.editReading(ws, "glucose", "a", { value: "88.8", date: "2026-10-14" }, "patient");
+  assert.strictEqual(r.ok, true);
+  assert.deepStrictEqual(g.points.map(p => p.id), ["a", "b"]); // re-sorted by new date
+  assert.strictEqual(g.points[0].value, 88.8);
+  assert.ok(ws.audit[0].action.includes("Edited reading: Glucose (fasting) 100"));
+  assert.strictEqual(Data.editReading(ws, "glucose", "a", { value: "abc" }, "patient").ok, false);
+  assert.strictEqual(Data.editReading(ws, "glucose", "a", { date: "2999-01-01" }, "patient").ok, false);
+  assert.strictEqual(g.points[0].value, 88.8); // failed edits change nothing
+});
+check("delete document with linked readings removes both; without keeps readings", () => {
+  const build = () => {
+    const ws = Data.emptyState("D", 30);
+    ws.documents.push({ id: "docX", date: "2026-10-14", kind: "Test report", name: "report.pdf", verified: true });
+    ws.records.push({ id: "recX", docId: "docX", date: "2026-10-14", type: "Lab report", title: "Uploaded", detail: "x" });
+    ws.parameters.find(p => p.id === "hba1c").points.push({ id: "p1", date: "2026-10-14", value: 12, sourceDocId: "docX" });
+    ws.parameters.find(p => p.id === "glucose").points.push({ id: "p2", date: "2026-10-14", value: 100, sourceDocId: "docX" });
+    ws.parameters.find(p => p.id === "glucose").points.push({ id: "p3", date: "2026-09-01", value: 90 });
+    return ws;
+  };
+  let ws = build();
+  assert.strictEqual(Data.readingsFromDocument(ws, "docX").length, 2);
+  let r = Data.deleteDocument(ws, "docX", { deleteLinkedReadings: true }, "patient");
+  assert.strictEqual(r.ok, true);
+  assert.strictEqual(r.removedReadings, 2);
+  assert.strictEqual(ws.documents.length, 0);
+  assert.strictEqual(ws.records.length, 0);
+  assert.strictEqual(ws.parameters.find(p => p.id === "hba1c").points.length, 0);
+  assert.deepStrictEqual(ws.parameters.find(p => p.id === "glucose").points.map(p => p.id), ["p3"]);
+  assert.ok(ws.audit[0].action.includes("Deleted test report: report.pdf"));
+  ws = build();
+  r = Data.deleteDocument(ws, "docX", { deleteLinkedReadings: false }, "patient");
+  assert.strictEqual(r.keptReadings, 2);
+  assert.strictEqual(ws.parameters.find(p => p.id === "hba1c").points.length, 1);
+  assert.strictEqual(ws.parameters.find(p => p.id === "hba1c").points[0].sourceDocId, undefined);
+});
+check("delete prescription + history record, audit-logged", () => {
+  const ws = Data.seed();
+  assert.strictEqual(Data.deletePrescription(ws, "rx1", "patient").ok, true);
+  assert.strictEqual(ws.prescriptions.length, 0);
+  assert.ok(ws.audit[0].action.includes("Deleted prescription record"));
+  assert.strictEqual(Data.deleteRecord(ws, "rec1", "patient").ok, true);
+  assert.ok(!ws.records.some(r => r.id === "rec1"));
+  assert.ok(ws.audit[0].action.includes("Deleted history record"));
+});
+check("doctor cannot delete or edit patient records (read-only)", () => {
+  const ws = Data.seed();
+  ws.documents[0].id = "doc1";
+  ws.parameters.find(p => p.id === "hba1c").points[0].sourceDocId = "doc1";
+  for (const attempt of [
+    () => Data.deleteReading(ws, "hba1c", "pt-h2", "doctor"),
+    () => Data.editReading(ws, "hba1c", "pt-h2", { value: 1 }, "doctor"),
+    () => Data.deleteDocument(ws, "doc1", { deleteLinkedReadings: true }, "doctor"),
+    () => Data.deletePrescription(ws, "rx1", "doctor"),
+    () => Data.deleteRecord(ws, "rec1", "doctor"),
+    () => Data.deleteReading(ws, "hba1c", "pt-h2", null)
+  ]) {
+    const r = attempt();
+    assert.strictEqual(r.ok, false);
+    assert.ok(r.error.includes("Only the patient"));
+  }
+  assert.strictEqual(ws.parameters.find(p => p.id === "hba1c").points.length, 2);
+  assert.strictEqual(ws.documents.length, 3);
+  assert.strictEqual(ws.prescriptions.length, 1);
+  assert.strictEqual(ws.records.length, 4);
+});
+check("delete isolation: removing one user's records leaves the other untouched; seed reset restores", () => {
+  const store = memStorage();
+  const a = Data.loadState("a2@gmail.com", { storage: store });
+  a.parameters.find(p => p.id === "hba1c").points.push({ id: "pa", date: "2026-12-01", value: 9.9 });
+  Data.saveState(a, "a2@gmail.com", store);
+  const b = Data.loadState("b2@gmail.com", { storage: store });
+  b.parameters.find(p => p.id === "hba1c").points.push({ id: "pb", date: "2026-12-01", value: 6.1 });
+  Data.saveState(b, "b2@gmail.com", store);
+  Data.deleteReading(a, "hba1c", "pa", "patient");
+  Data.saveState(a, "a2@gmail.com", store);
+  assert.strictEqual(Data.loadState("a2@gmail.com", { storage: store })
+    .parameters.find(p => p.id === "hba1c").points.length, 0);
+  assert.strictEqual(Data.loadState("b2@gmail.com", { storage: store })
+    .parameters.find(p => p.id === "hba1c").points.length, 1);
+  // Seed data deletable, reset restores it.
+  const seed = Data.loadState(Data.SEED_EMAIL, { seed: true, storage: store });
+  Data.deleteReading(seed, "hba1c", "pt-h2", "patient");
+  Data.deletePrescription(seed, "rx1", "patient");
+  Data.saveState(seed, Data.SEED_EMAIL, store);
+  const restored = Data.resetState(Data.SEED_EMAIL, { seed: true, storage: store });
+  assert.strictEqual(restored.parameters.find(p => p.id === "hba1c").points.length, 2);
+  assert.strictEqual(restored.prescriptions.length, 1);
+});
+check("legacy points/records without ids get stable ids for delete/edit", () => {
+  const ws = Data.emptyState("L", 40);
+  ws.parameters[0].points.push({ date: "2026-01-01", value: 110 });
+  ws.records.push({ date: "2026-01-01", type: "Lab report", title: "Old", detail: "" });
+  ws.prescriptions.push({ date: "2026-01-02", doctor: "Dr", items: [], note: "" });
+  Data.ensureIds(ws);
+  const ptId = ws.parameters[0].points[0].id;
+  assert.ok(ptId && ws.records[0].id && ws.prescriptions[0].id);
+  Data.ensureIds(ws);
+  assert.strictEqual(ws.parameters[0].points[0].id, ptId); // stable
+  assert.strictEqual(Data.deleteReading(ws, "glucose", ptId, "patient").ok, true);
+});
+
 console.log("\n" + passed + " tests passed");

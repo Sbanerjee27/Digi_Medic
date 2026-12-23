@@ -116,7 +116,18 @@ Or just open `index.html` in a browser.
    pinned on top with portion steppers, a search filter, and all foods as
    compact chips grouped by category (Staples, Protein, Breakfast, Meals &
    mains, Vegetables/fruit/dairy, Snacks & sweets). It auto-expands only
-   when identification fails or is low-confidence. Photos are
+   when identification fails or is low-confidence.
+6. **Delete / edit your records (patient-owned)** — every trend card lists
+   its readings with **✏️ Edit** (value + date) and **🗑️ Delete**; uploaded
+   test reports/prescriptions (Reports tab), prescription records and
+   history entries (Records tab) each have a delete button. Deleting asks
+   for confirmation naming exactly what will be removed; deleting a
+   document offers a checkbox (default on) to also remove the readings
+   extracted from that file. Deleted readings disappear from trends, the
+   dashboard summary and chatbot answers immediately, and every delete/edit
+   is written to your audit log (Access & audit). The doctor view is
+   read-only — only the patient can delete or edit their records. Seed/test
+   data can be deleted too; **Reset seed data** restores it. Photos are
    downscaled (max 800px JPEG, size-guarded) into browser storage for the
    test build.
 6. **🤖 Agent chatbot (bottom-right, every view)** — tap the floating button

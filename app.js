@@ -35,6 +35,9 @@
   let mealVision = null; // {status:"loading"|"done"|"failed", progress, predictions, message}
   let manualOpen = false; // "Correct manually" picker collapsed by default (chip-wall cleanup)
   let mealSearch = ""; // manual picker search filter
+  let pendingDelete = null; // {kind:"reading"|"document"|"prescription"|"record", ...} — confirm modal
+  let editingReading = null; // {parameterId, pointId} — inline edit form on trend card
+  let deleteError = "";
   let chatOpen = false;
   let chatMessages = []; // {from:"user"|"agent", text}
   const app = document.getElementById("app");
@@ -46,7 +49,7 @@
     state.audit.unshift({ at: new Date().toISOString().slice(0, 16).replace("T", " "), who, action });
     saveCurrent();
   }
-  function openWorkspace(email, opts) { stateOwner = email; state = D.loadState(email, opts); }
+  function openWorkspace(email, opts) { stateOwner = email; state = D.ensureIds(D.loadState(email, opts)); }
   /* Patients a doctor can see in this test phase: everyone who registered
      as a patient on this device, plus the seed test patient. Cross-device
      patients arrive with the Phase 2 backend (Supabase). */
@@ -76,7 +79,7 @@
   /* Add user-verified extracted values to trends, creating the parameter
      card first if this is a parameter we have never seen. Values come only
      from the document (or explicit manual entry) — never invented. */
-  function addVerifiedValues(values) {
+  function addVerifiedValues(values, sourceDocId) {
     values.forEach(e => {
       let param = state.parameters.find(x => x.id === e.parameterId);
       if (!param) {
@@ -85,7 +88,10 @@
                   refLow: cat.refLow || 0, refHigh: cat.refHigh || 0, points: [] };
         state.parameters.push(param);
       }
-      param.points.push({ date: e.date || today(), value: e.value });
+      const point = { id: "pt" + Date.now() + "-" + Math.floor(Math.random() * 1e6),
+        date: e.date || today(), value: e.value };
+      if (sourceDocId) point.sourceDocId = sourceDocId; // so deleting the file can remove its readings
+      param.points.push(point);
       param.points.sort((a, b) => a.date < b.date ? -1 : 1);
     });
   }
@@ -211,7 +217,7 @@
     if (pts.length >= 3) line = `<polyline points="${pts.map((x, i) => X(i) + "," + Y(x.value)).join(" ")}" fill="none" stroke="#0e7c6b" stroke-width="2.5"/>`;
     return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(p.name)} chart">${band}${line}${dots}</svg>`;
   }
-  function trendCard(p) {
+  function trendCard(p, canManage) {
     const pts = p.points, last = pts[pts.length - 1];
     let caption = "";
     if (pts.length === 1) caption = `One reading (${last.date}) against the reference band ${p.refLow}–${p.refHigh} ${p.unit}. A trend needs more points.`;
@@ -220,9 +226,25 @@
       caption = `Two readings — changed by ${delta > 0 ? "+" : ""}${delta} ${p.unit} since ${pts[0].date}. Not yet a trend.`;
     }
     if (pts.length >= 3) caption = `${pts.length} readings. Reference band ${p.refLow}–${p.refHigh} ${p.unit} shaded.`;
+    const readings = canManage && pts.length ? `<ul class="list readings-list">
+      ${pts.map(pt => editingReading && editingReading.parameterId === p.id && editingReading.pointId === pt.id
+        ? `<li><strong>Edit ${esc(p.name)} reading</strong>
+            <label>Value (${esc(p.unit)})</label>
+            <input type="number" step="any" id="edit-reading-value" value="${pt.value}">
+            <label>Reading date</label>
+            <input type="date" id="edit-reading-date" value="${esc(pt.date)}" max="${today()}">
+            ${deleteError ? `<div class="banner error-banner" role="alert">${esc(deleteError)}</div>` : ""}
+            <div class="row"><button class="btn" data-save-reading="${esc(p.id)}|${esc(pt.id)}">Save reading</button>
+            <button class="btn secondary" data-cancel-edit="1">Cancel</button></div></li>`
+        : `<li><span><strong>${pt.value} ${esc(p.unit)}</strong> · ${esc(pt.date)}</span>
+            <span class="item-actions">
+              <button class="btn secondary small-btn" data-edit-reading="${esc(p.id)}|${esc(pt.id)}" aria-label="Edit ${esc(p.name)} reading ${pt.value} ${esc(p.unit)} on ${esc(pt.date)}">✏️ Edit</button>
+              <button class="btn danger small-btn" data-delete-reading="${esc(p.id)}|${esc(pt.id)}" aria-label="Delete ${esc(p.name)} reading ${pt.value} ${esc(p.unit)} on ${esc(pt.date)}">🗑️ Delete</button>
+            </span></li>`).join("")}
+      </ul>` : "";
     return `<div class="card"><h3>${esc(p.name)}</h3>
       ${last ? `<div class="trend-value">${last.value} <span>${esc(p.unit)} · ${last.date}</span></div>` : ""}
-      ${chart(p)}<p class="muted small">${caption}</p></div>`;
+      ${chart(p)}<p class="muted small">${caption}</p>${readings}</div>`;
   }
 
   /* ---------- screens ---------- */
@@ -312,6 +334,7 @@
       Auth.clearSession(); session = null; role = null; identity = null; profile = null; onboarding = null;
       state = null; stateOwner = null; selectedPatient = null; // sign-out clears session only, never other users' data
       mealPhoto = null; mealItems = {}; mealAssessment = null; mealVision = null; manualOpen = false; mealSearch = "";
+      pendingDelete = null; editingReading = null; deleteError = "";
       chatOpen = false; chatMessages = []; render();
     };
     app.querySelectorAll("[data-tab]").forEach(b => b.onclick = () => { tab = b.dataset.tab; render(); });
@@ -467,12 +490,13 @@
       // Patient: their own fresh workspace, then only verified values enter it.
       openWorkspace(identity.email, { name: Profile.fullName(profile), age: result.age });
       const verified = onboarding ? readVerifyFields(onboarding.extracted || [], "ob") : manual;
-      addVerifiedValues(verified);
+      const onboardingDocId = onboarding ? "doc" + Date.now() : null;
+      addVerifiedValues(verified, onboardingDocId);
       if (onboarding) {
-        state.documents.unshift({ id: "doc" + Date.now(), date: onboarding.reportDate || today(), kind: input.fileKind, name: input.fileName, storageKey: "test/onboarding/" + input.fileName, verified: true });
-        state.records.unshift({ date: onboarding.reportDate || today(), type: input.fileKind, title: "Onboarding upload (verified)", detail: input.fileName + (verified.length ? " — " + verified.map(e => e.label + " " + e.value + " " + e.unit).join(", ") : "") });
+        state.documents.unshift({ id: onboardingDocId, date: onboarding.reportDate || today(), kind: input.fileKind, name: input.fileName, storageKey: "test/onboarding/" + input.fileName, verified: true });
+        state.records.unshift({ id: "rec" + Date.now(), docId: onboardingDocId, date: onboarding.reportDate || today(), type: input.fileKind, title: "Onboarding upload (verified)", detail: input.fileName + (verified.length ? " — " + verified.map(e => e.label + " " + e.value + " " + e.unit).join(", ") : "") });
       } else if (usingManual) {
-        state.records.unshift({ date: today(), type: "Manual entry", title: "Onboarding values (manual entry, verified)", detail: verified.map(e => e.label + " " + e.value + " " + e.unit).join(", ") });
+        state.records.unshift({ id: "rec" + Date.now(), date: today(), type: "Manual entry", title: "Onboarding values (manual entry, verified)", detail: verified.map(e => e.label + " " + e.value + " " + e.unit).join(", ") });
       }
       state.patient.name = Profile.fullName(profile);
       state.patient.age = result.age;
@@ -484,6 +508,55 @@
     };
   }
 
+
+  /* Delete confirmation modal: names exactly what will be removed.
+     For documents, a checkbox (default checked when readings came from
+     the file) also removes the readings extracted from it. */
+  function deleteModalHtml() {
+    if (!pendingDelete) return "";
+    const d = pendingDelete;
+    let title = "", body = "", confirmLabel = "Delete";
+    if (d.kind === "reading") {
+      title = "Delete this reading?";
+      body = `<p><strong>${esc(d.parameterName)}: ${d.value} ${esc(d.unit)}</strong> · ${esc(d.date)}</p>
+        <p class="muted">It will be removed from your trend chart, dashboard summary and the agent's answers. This cannot be undone.</p>`;
+      confirmLabel = "Delete reading";
+    } else if (d.kind === "document") {
+      const linked = D.readingsFromDocument(state, d.id);
+      title = "Delete this " + d.docKind.toLowerCase() + "?";
+      body = `<p><strong>${esc(d.name)}</strong></p>
+        <p class="muted">${esc(d.date)} · ${esc(d.docKind)}. The document and its history entry will be removed. This cannot be undone.</p>
+        ${linked.length ? `<label class="confirm-check"><input type="checkbox" id="delete-linked-readings" checked>
+          Also delete the ${linked.length} reading(s) extracted from this file:
+          ${linked.map(r => esc(r.parameterName) + " " + r.value + " " + esc(r.unit) + " (" + esc(r.date) + ")").join(", ")}</label>
+          <p class="muted small">Untick to keep those readings in your trends.</p>` : ""}`;
+      confirmLabel = "Delete " + d.docKind.toLowerCase();
+    } else if (d.kind === "prescription") {
+      title = "Delete this prescription?";
+      body = `<p><strong>${esc(d.date)} · ${esc(d.doctor)}</strong></p>
+        <p class="muted">${d.items.map(esc).join("<br>")}</p>
+        <p class="muted">The prescription record will be removed. This cannot be undone.</p>`;
+      confirmLabel = "Delete prescription";
+    } else {
+      title = "Delete this record?";
+      body = `<p><strong>${esc(d.title)}</strong></p>
+        <p class="muted">${esc(d.date)} · ${esc(d.type)} — ${esc(d.detail)}</p>
+        <p class="muted">This history entry will be removed. Trend readings and documents are not affected. This cannot be undone.</p>`;
+      confirmLabel = "Delete record";
+    }
+    return `<div class="modal-backdrop" role="presentation">
+      <section class="modal-card" role="alertdialog" aria-modal="true" aria-label="${esc(title)}">
+        <h2>${esc(title)}</h2>
+        ${body}
+        ${deleteError ? `<div class="banner error-banner" role="alert">${esc(deleteError)}</div>` : ""}
+        <div class="row modal-actions">
+          <button class="btn secondary" id="delete-cancel">Cancel</button>
+          <button class="btn danger" id="delete-confirm">🗑️ ${esc(confirmLabel)}</button>
+        </div>
+      </section>
+    </div>`;
+  }
+
   function patientDashboard() {
     const summary = D.agentSummary(state);
     return `
@@ -492,7 +565,7 @@
       ${state.nextTest
         ? `<p>📅 <strong>Next test:</strong> ${esc(state.nextTest.name)} on <strong>${esc(state.nextTest.date)}</strong> at ${esc(state.nextTest.lab)}</p>`
         : `<p class="muted">📅 No next test scheduled yet. Upload a report in the Reports tab to start your trends.</p>`}</div>
-    <div class="grid">${state.parameters.map(trendCard).join("")}</div>
+    <div class="grid">${state.parameters.map(p => trendCard(p, true)).join("")}</div>
     <div class="card"><h2>🤖 Health summary agent <span class="pill info">mock</span></h2>
       <ul class="list">${summary.map(s => `<li>${esc(s)}</li>`).join("")}</ul>
       <p class="muted small">Grounded summary from your verified data; guidance references shown inline. This agent does not diagnose or change medication — your doctor decides treatment.</p></div>`;
@@ -500,9 +573,11 @@
 
   function patientRecords() {
     return `<div class="card"><h2>Medical record history</h2>
-      <ul class="list">${state.records.map(r => `<li><strong>${esc(r.date)}</strong> · <span class="pill info">${esc(r.type)}</span><br><strong>${esc(r.title)}</strong><br><span class="muted">${esc(r.detail)}</span></li>`).join("")}</ul></div>
+      <ul class="list">${state.records.map(r => `<li><strong>${esc(r.date)}</strong> · <span class="pill info">${esc(r.type)}</span><br><strong>${esc(r.title)}</strong><br><span class="muted">${esc(r.detail)}</span>
+        <div class="item-actions-row"><button class="btn danger small-btn" data-delete-record="${esc(r.id)}" aria-label="Delete record ${esc(r.title)}">🗑️ Delete record</button></div></li>`).join("") || '<li class="muted">No records yet.</li>'}</ul></div>
     <div class="card"><h2>Prescriptions</h2>
-      <ul class="list">${state.prescriptions.map(rx => `<li><strong>${esc(rx.date)}</strong> · ${esc(rx.doctor)}<br>${rx.items.map(esc).join("<br>")}<br><span class="muted">${esc(rx.note)}</span></li>`).join("")}</ul></div>`;
+      <ul class="list">${state.prescriptions.map(rx => `<li><strong>${esc(rx.date)}</strong> · ${esc(rx.doctor)}<br>${rx.items.map(esc).join("<br>")}<br><span class="muted">${esc(rx.note)}</span>
+        <div class="item-actions-row"><button class="btn danger small-btn" data-delete-prescription="${esc(rx.id)}" aria-label="Delete prescription from ${esc(rx.date)}">🗑️ Delete prescription</button></div></li>`).join("") || '<li class="muted">No prescriptions yet.</li>'}</ul></div>`;
   }
 
   function patientReports() {
@@ -530,7 +605,8 @@
       ${manualEntry ? manualValuesHtml("up") + `<button class="btn" id="manual-add" style="margin-top:10px">Add manual values to trends</button>` : ""}
       <p class="muted small">In production the file goes to encrypted object storage and extracted values to Postgres — here it stays in your browser.</p></div>
     <div class="card"><h2>Test reports &amp; documents</h2>
-      <ul class="list">${state.documents.map(d => `<li><strong>${esc(d.name)}</strong> <span class="pill ${d.verified ? "stable" : "attention"}">${d.verified ? "Verified" : "Pending"}</span><br><span class="muted">${esc(d.date)} · ${esc(d.kind)} · storage key: ${esc(d.storageKey)}</span></li>`).join("")}</ul></div>`;
+      <ul class="list">${state.documents.map(d => { const linked = D.readingsFromDocument(state, d.id); return `<li><strong>${esc(d.name)}</strong> <span class="pill ${d.verified ? "stable" : "attention"}">${d.verified ? "Verified" : "Pending"}</span><br><span class="muted">${esc(d.date)} · ${esc(d.kind)}${linked.length ? " · " + linked.length + " reading(s) extracted from this file" : ""}</span>
+        <div class="item-actions-row"><button class="btn danger small-btn" data-delete-document="${esc(d.id)}" aria-label="Delete ${esc(d.kind)} ${esc(d.name)}">🗑️ Delete ${esc(d.kind.toLowerCase())}</button></div></li>`; }).join("") || '<li class="muted">No documents yet.</li>'}</ul></div>`;
   }
 
   /* Manual-correction picker: collapsed by default so the Meals view stays
@@ -646,6 +722,74 @@
       <p class="muted small">Resets only this account's workspace — other users on this device are untouched.</p></div>`;
   }
 
+
+  /* Wire edit/delete buttons (patient view only — doctor never gets them,
+     and data.js refuses non-patient actors as a second lock). */
+  function wireDeleteEdit() {
+    const rerenderKeepScroll = () => { const y = window.scrollY; render(); window.scrollTo(0, y); };
+    app.querySelectorAll("[data-edit-reading]").forEach(b => b.onclick = () => {
+      const [parameterId, pointId] = b.dataset.editReading.split("|");
+      editingReading = { parameterId, pointId }; deleteError = ""; rerenderKeepScroll();
+    });
+    app.querySelectorAll("[data-cancel-edit]").forEach(b => b.onclick = () => {
+      editingReading = null; deleteError = ""; rerenderKeepScroll();
+    });
+    app.querySelectorAll("[data-save-reading]").forEach(b => b.onclick = () => {
+      const [parameterId, pointId] = b.dataset.saveReading.split("|");
+      const result = D.editReading(state, parameterId, pointId, {
+        value: (document.getElementById("edit-reading-value") || {}).value,
+        date: (document.getElementById("edit-reading-date") || {}).value
+      }, role);
+      if (!result.ok) { deleteError = result.error; rerenderKeepScroll(); return; }
+      editingReading = null; deleteError = ""; saveCurrent(); rerenderKeepScroll();
+    });
+    app.querySelectorAll("[data-delete-reading]").forEach(b => b.onclick = () => {
+      const [parameterId, pointId] = b.dataset.deleteReading.split("|");
+      const param = state.parameters.find(p => p.id === parameterId);
+      const pt = param && param.points.find(x => x.id === pointId);
+      if (!pt) return;
+      pendingDelete = { kind: "reading", parameterId, pointId,
+        parameterName: param.name, unit: param.unit, value: pt.value, date: pt.date };
+      deleteError = ""; render();
+    });
+    app.querySelectorAll("[data-delete-document]").forEach(b => b.onclick = () => {
+      const doc = state.documents.find(x => x.id === b.dataset.deleteDocument);
+      if (!doc) return;
+      pendingDelete = { kind: "document", id: doc.id, name: doc.name, date: doc.date, docKind: doc.kind };
+      deleteError = ""; render();
+    });
+    app.querySelectorAll("[data-delete-prescription]").forEach(b => b.onclick = () => {
+      const rx = state.prescriptions.find(x => x.id === b.dataset.deletePrescription);
+      if (!rx) return;
+      pendingDelete = { kind: "prescription", id: rx.id, date: rx.date, doctor: rx.doctor, items: rx.items || [] };
+      deleteError = ""; render();
+    });
+    app.querySelectorAll("[data-delete-record]").forEach(b => b.onclick = () => {
+      const rec = state.records.find(x => x.id === b.dataset.deleteRecord);
+      if (!rec) return;
+      pendingDelete = { kind: "record", id: rec.id, title: rec.title, date: rec.date, type: rec.type, detail: rec.detail };
+      deleteError = ""; render();
+    });
+    const cancelBtn = document.getElementById("delete-cancel");
+    if (cancelBtn) cancelBtn.onclick = () => { pendingDelete = null; deleteError = ""; rerenderKeepScroll(); };
+    const confirmBtn = document.getElementById("delete-confirm");
+    if (confirmBtn) confirmBtn.onclick = () => {
+      const d = pendingDelete;
+      let result;
+      if (d.kind === "reading") result = D.deleteReading(state, d.parameterId, d.pointId, role);
+      else if (d.kind === "document") {
+        const box = document.getElementById("delete-linked-readings");
+        result = D.deleteDocument(state, d.id,
+          { deleteLinkedReadings: box ? box.checked : false }, role);
+      }
+      else if (d.kind === "prescription") result = D.deletePrescription(state, d.id, role);
+      else result = D.deleteRecord(state, d.id, role);
+      if (!result.ok) { deleteError = result.error; render(); return; }
+      pendingDelete = null; deleteError = ""; editingReading = null;
+      saveCurrent(); rerenderKeepScroll();
+    };
+  }
+
   function renderPatient() {
     const tabs = [
       { id: "dashboard", label: "Dashboard", short: "Home", icon: "🏠" },
@@ -654,8 +798,9 @@
       { id: "meals", label: "Meals", short: "Meals", icon: "🍽️" },
       { id: "access", label: "Access & audit", short: "Access", icon: "🔐" }
     ];
-    const body = { dashboard: patientDashboard, records: patientRecords, reports: patientReports, meals: patientMeals, access: patientAccess }[tab]();
+    const body = { dashboard: patientDashboard, records: patientRecords, reports: patientReports, meals: patientMeals, access: patientAccess }[tab]() + deleteModalHtml();
     shell("Patient", tabs, body);
+    wireDeleteEdit();
 
     const up = document.getElementById("upload");
     if (up) up.onchange = () => {
@@ -696,14 +841,15 @@
     const confirm = document.getElementById("confirm-upload");
     if (confirm) confirm.onclick = () => {
       const verified = readVerifyFields(pendingUpload.extracted, "up");
-      addVerifiedValues(verified);
-      state.documents.unshift({ id: "doc" + Date.now(), date: pendingUpload.reportDate || today(), kind: pendingUpload.kind, name: pendingUpload.fileName, storageKey: "test/" + pendingUpload.fileName, verified: true });
-      state.records.unshift({ date: pendingUpload.reportDate || today(), type: pendingUpload.kind === "Prescription" ? "Prescription" : "Lab report", title: "Uploaded " + pendingUpload.kind.toLowerCase() + " (verified)", detail: verified.length ? verified.map(e => e.label + " " + e.value + " " + e.unit).join(", ") : pendingUpload.fileName });
+      const uploadDocId = "doc" + Date.now();
+      addVerifiedValues(verified, uploadDocId);
+      state.documents.unshift({ id: uploadDocId, date: pendingUpload.reportDate || today(), kind: pendingUpload.kind, name: pendingUpload.fileName, storageKey: "test/" + pendingUpload.fileName, verified: true });
+      state.records.unshift({ id: "rec" + Date.now(), docId: uploadDocId, date: pendingUpload.reportDate || today(), type: pendingUpload.kind === "Prescription" ? "Prescription" : "Lab report", title: "Uploaded " + pendingUpload.kind.toLowerCase() + " (verified)", detail: verified.length ? verified.map(e => e.label + " " + e.value + " " + e.unit).join(", ") : pendingUpload.fileName });
       audit("Patient", "Uploaded & verified " + pendingUpload.kind.toLowerCase() + ": " + pendingUpload.fileName);
       pendingUpload = null; uploadError = ""; saveCurrent(); tab = "dashboard"; render();
     };
     const cancel = document.getElementById("cancel-upload");
-    if (cancel) cancel.onclick = () => { pendingUpload = null; render(); };
+    if (cancel) cancel.onclick = () => { pendingUpload = null; pendingDelete = null; editingReading = null; render(); };
     const manualToggle = document.getElementById("manual-toggle");
     if (manualToggle) manualToggle.onclick = () => { manualEntry = !manualEntry; render(); };
     const manualAdd = document.getElementById("manual-add");
@@ -711,7 +857,7 @@
       const values = readManualValues("up");
       if (!values.length) { uploadError = "Enter at least one value (HbA1c or fasting glucose) for manual entry."; render(); return; }
       addVerifiedValues(values);
-      state.records.unshift({ date: values[0].date, type: "Manual entry", title: "Values entered manually (verified)", detail: values.map(e => e.label + " " + e.value + " " + e.unit).join(", ") });
+      state.records.unshift({ id: "rec" + Date.now(), date: values[0].date, type: "Manual entry", title: "Values entered manually (verified)", detail: values.map(e => e.label + " " + e.value + " " + e.unit).join(", ") });
       audit("Patient", "Added manually entered values");
       manualEntry = false; uploadError = ""; saveCurrent(); tab = "dashboard"; render();
     };
@@ -904,7 +1050,8 @@
       body = `<div class="card"><h2>Historical summary — ${esc(state.patient.name)}</h2>
         <ul class="list">${summary.map(s => `<li>${esc(s)}</li>`).join("")}</ul>
         <p class="muted small">Auto-summary on record open (mock agent). Clinician judgement governs treatment.</p></div>
-      <div class="grid">${state.parameters.map(trendCard).join("")}</div>
+      <div class="grid">${state.parameters.map(p => trendCard(p, false)).join("")}</div>
+      <p class="muted small">Records are patient-owned: the doctor view is read-only. Only the patient can edit or delete readings, reports and prescriptions.</p>
       <div class="card"><h2>Test results</h2>
         <ul class="list">${state.documents.filter(d => d.kind === "Test report").map(d => `<li><strong>${esc(d.name)}</strong><br><span class="muted">${esc(d.date)} · ${d.verified ? "Verified values" : "Pending verification"}</span></li>`).join("") || '<li class="muted">No test reports yet.</li>'}</ul></div>
       <div class="card"><h2>Prescriptions</h2>

@@ -124,3 +124,22 @@ textarea{font:inherit;padding:11px 12px;border:1px solid var(--line);border-radi
 .confirm-check{display:flex;gap:8px;align-items:flex-start;font-weight:600;margin:12px 0 4px;cursor:pointer}
 .confirm-check input{width:auto;margin-top:3px;transform:scale(1.25)}
 button:disabled{opacity:.45}
+
+/* --- Delete / edit records (23 Dec 2026) ---
+   Patient-only management buttons + confirm modal. Buttons are full
+   44px touch targets, wrap on narrow screens, and the modal sits above
+   the bottom tab bar and chat FAB with safe-area padding. */
+.small-btn{min-height:44px;padding:8px 14px;font-size:14px;border-radius:10px}
+.item-actions{display:inline-flex;gap:6px;flex-wrap:wrap}
+.item-actions-row{margin-top:8px;display:flex;gap:6px;flex-wrap:wrap}
+.readings-list{margin-top:8px;border-top:1px solid var(--line)}
+.readings-list li{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+.modal-backdrop{position:fixed;inset:0;background:rgba(18,49,43,.55);z-index:70;
+  display:flex;align-items:flex-end;justify-content:center;
+  padding:14px 14px calc(14px + env(safe-area-inset-bottom))}
+.modal-card{background:#fff;border-radius:18px;padding:20px;width:min(480px,100%);
+  max-height:calc(100dvh - 60px);overflow-y:auto;box-shadow:0 16px 44px rgba(18,49,43,.35)}
+.modal-card h2{margin:0 0 10px;font-size:18px}
+.modal-actions{justify-content:flex-end;margin-top:16px}
+.modal-actions .btn{flex:1 1 140px}
+@media(min-width:701px){.modal-backdrop{align-items:center}}

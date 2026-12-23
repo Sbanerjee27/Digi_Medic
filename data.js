@@ -37,19 +37,19 @@
       nextTest: { name: "HbA1c + Lipid profile", date: "2027-01-15", lab: "Test Diagnostics Lab" },
       parameters: [
         { id: "glucose", name: "Glucose (fasting)", unit: "mg/dL", refLow: 70, refHigh: 130, points: [
-          { date: "2026-09-10", value: 168 }, { date: "2026-10-08", value: 152 },
-          { date: "2026-11-05", value: 141 }, { date: "2026-12-03", value: 128 } ] },
+          { id: "pt-g1", date: "2026-09-10", value: 168 }, { id: "pt-g2", date: "2026-10-08", value: 152 },
+          { id: "pt-g3", date: "2026-11-05", value: 141 }, { id: "pt-g4", date: "2026-12-03", value: 128 } ] },
         { id: "hba1c", name: "HbA1c", unit: "%", refLow: 4.0, refHigh: 6.5, points: [
-          { date: "2026-09-10", value: 8.4 }, { date: "2026-12-03", value: 7.6 } ] },
+          { id: "pt-h1", date: "2026-09-10", value: 8.4 }, { id: "pt-h2", date: "2026-12-03", value: 7.6 } ] },
         { id: "bp", name: "Blood pressure (systolic)", unit: "mmHg", refLow: 90, refHigh: 120, points: [
-          { date: "2026-12-03", value: 126 } ] },
+          { id: "pt-b1", date: "2026-12-03", value: 126 } ] },
         { id: "ldl", name: "LDL cholesterol", unit: "mg/dL", refLow: 0, refHigh: 100, points: [] }
       ],
       records: [
-        { date: "2026-12-03", type: "Lab report", title: "HbA1c + Fasting glucose", detail: "HbA1c 7.6% (down from 8.4%), fasting glucose 128 mg/dL" },
-        { date: "2026-11-18", type: "Prescription", title: "Diabetologist review", detail: "Continue current medication; review after next HbA1c" },
-        { date: "2026-10-08", type: "Lab report", title: "Fasting glucose", detail: "152 mg/dL" },
-        { date: "2026-09-10", type: "Lab report", title: "Baseline panel", detail: "HbA1c 8.4%, fasting glucose 168 mg/dL" }
+        { id: "rec1", date: "2026-12-03", type: "Lab report", title: "HbA1c + Fasting glucose", detail: "HbA1c 7.6% (down from 8.4%), fasting glucose 128 mg/dL" },
+        { id: "rec2", date: "2026-11-18", type: "Prescription", title: "Diabetologist review", detail: "Continue current medication; review after next HbA1c" },
+        { id: "rec3", date: "2026-10-08", type: "Lab report", title: "Fasting glucose", detail: "152 mg/dL" },
+        { id: "rec4", date: "2026-09-10", type: "Lab report", title: "Baseline panel", detail: "HbA1c 8.4%, fasting glucose 168 mg/dL" }
       ],
       documents: [
         { id: "doc1", date: "2026-12-03", kind: "Test report", name: "hba1c-report-dec.pdf", storageKey: "seed/hba1c-report-dec.pdf", verified: true },
@@ -57,7 +57,7 @@
         { id: "doc3", date: "2026-09-10", kind: "Test report", name: "baseline-panel-sep.pdf", storageKey: "seed/baseline-panel-sep.pdf", verified: true }
       ],
       prescriptions: [
-        { date: "2026-11-18", doctor: "Diabetologist (test)", items: ["Metformin — as prescribed (test entry)", "Vitamin D — as prescribed (test entry)"], note: "Review after next HbA1c. Test data — not a real prescription." }
+        { id: "rx1", date: "2026-11-18", doctor: "Diabetologist (test)", items: ["Metformin — as prescribed (test entry)", "Vitamin D — as prescribed (test entry)"], note: "Review after next HbA1c. Test data — not a real prescription." }
       ],
       meals: [
         { id: "m1", date: "2026-12-22", name: "Lunch: rice + sabji", carbs: "Moderate", glucoseAfter: 231, note: "Peak above 200 target", macros: { carbs: 55, protein: 7, calories: 360, fat: 7, fibre: 5 }, recommendation: "Not ideal as-is: carb load on the higher side (~55 g); low protein (~7 g). Add a protein anchor and walk 10–15 minutes after." },
@@ -148,9 +148,153 @@
     return { status: attention ? "Attention needed" : "Stable", reasons: reasons.length ? reasons : ["All measured parameters within reference"] };
   }
 
+
+  /* ---------- delete / edit records (patient-owned) ----------
+     Only the patient may delete or edit their own readings, documents,
+     prescriptions and history records. The doctor role is read-only:
+     every function below refuses non-patient actors before touching
+     state. Deletions/edits are written to the patient's own audit log.
+     Trend cards, the dashboard summary and chatbot answers all read
+     from this same state, so a deleted reading disappears everywhere. */
+  var uidCounter = 0;
+  function uid(prefix) {
+    uidCounter += 1;
+    return prefix + Date.now().toString(36) + "-" + uidCounter + "-" +
+      Math.floor(Math.random() * 1e6).toString(36);
+  }
+  /* Older workspaces have points/records/prescriptions without ids.
+     Assign stable ids in place so each item can be edited/deleted. */
+  function ensureIds(state) {
+    (state.parameters || []).forEach(p => (p.points || []).forEach(pt => { if (!pt.id) pt.id = uid("pt-"); }));
+    (state.records || []).forEach(r => { if (!r.id) r.id = uid("rec-"); });
+    (state.documents || []).forEach(d => { if (!d.id) d.id = uid("doc-"); });
+    (state.prescriptions || []).forEach(rx => { if (!rx.id) rx.id = uid("rx-"); });
+    return state;
+  }
+  function auditEntry(state, action) {
+    if (!state.audit) state.audit = [];
+    state.audit.unshift({ at: new Date().toISOString().slice(0, 16).replace("T", " "),
+      who: "Patient", action: action });
+  }
+  function patientOnly(actorRole) {
+    return actorRole === "patient"
+      ? null
+      : { ok: false, error: "Only the patient can delete or edit their records. Doctor access is read-only." };
+  }
+  function findReading(state, parameterId, pointId) {
+    const param = (state.parameters || []).find(p => p.id === parameterId);
+    if (!param) return null;
+    const index = (param.points || []).findIndex(pt => pt.id === pointId);
+    return index < 0 ? null : { param: param, point: param.points[index], index: index };
+  }
+  /* Readings that were extracted from one uploaded document. */
+  function readingsFromDocument(state, documentId) {
+    const out = [];
+    (state.parameters || []).forEach(p => (p.points || []).forEach(pt => {
+      if (pt.sourceDocId === documentId)
+        out.push({ parameterId: p.id, parameterName: p.name, unit: p.unit,
+          pointId: pt.id, date: pt.date, value: pt.value });
+    }));
+    return out;
+  }
+  function deleteReading(state, parameterId, pointId, actorRole) {
+    const blocked = patientOnly(actorRole); if (blocked) return blocked;
+    ensureIds(state);
+    const found = findReading(state, parameterId, pointId);
+    if (!found) return { ok: false, error: "Reading not found." };
+    found.param.points.splice(found.index, 1);
+    auditEntry(state, "Deleted reading: " + found.param.name + " " + found.point.value +
+      " " + found.param.unit + " (" + found.point.date + ")");
+    return { ok: true, removed: { parameterId: parameterId, pointId: pointId,
+      value: found.point.value, date: found.point.date },
+      remaining: found.param.points.length };
+  }
+  function editReading(state, parameterId, pointId, changes, actorRole) {
+    const blocked = patientOnly(actorRole); if (blocked) return blocked;
+    ensureIds(state);
+    const found = findReading(state, parameterId, pointId);
+    if (!found) return { ok: false, error: "Reading not found." };
+    changes = changes || {};
+    const value = changes.value === undefined ? found.point.value : Number(changes.value);
+    if (!isFinite(value)) return { ok: false, error: "Enter a numeric value." };
+    const date = changes.date || found.point.date;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || isNaN(Date.parse(date)))
+      return { ok: false, error: "Enter a valid reading date." };
+    if (date > new Date().toISOString().slice(0, 10))
+      return { ok: false, error: "Reading date cannot be in the future." };
+    const before = { value: found.point.value, date: found.point.date };
+    found.point.value = value;
+    found.point.date = date;
+    found.param.points.sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : 0);
+    auditEntry(state, "Edited reading: " + found.param.name + " " + before.value + " " +
+      found.param.unit + " (" + before.date + ") -> " + value + " " + found.param.unit +
+      " (" + date + ")");
+    return { ok: true, before: before, after: { value: value, date: date } };
+  }
+  /* Delete an uploaded report/prescription document. opts.deleteLinkedReadings
+     also removes the trend readings extracted from that file; otherwise the
+     readings stay (their source link is cleared). The history record created
+     for the upload is removed with the document. */
+  function deleteDocument(state, documentId, opts, actorRole) {
+    const blocked = patientOnly(actorRole); if (blocked) return blocked;
+    opts = opts || {};
+    ensureIds(state);
+    const idx = (state.documents || []).findIndex(d => d.id === documentId);
+    if (idx < 0) return { ok: false, error: "Document not found." };
+    const doc = state.documents[idx];
+    const linked = readingsFromDocument(state, documentId);
+    let removedReadings = 0;
+    if (opts.deleteLinkedReadings) {
+      (state.parameters || []).forEach(p => {
+        const before = p.points.length;
+        p.points = p.points.filter(pt => pt.sourceDocId !== documentId);
+        removedReadings += before - p.points.length;
+      });
+    } else {
+      (state.parameters || []).forEach(p => p.points.forEach(pt => {
+        if (pt.sourceDocId === documentId) delete pt.sourceDocId;
+      }));
+    }
+    state.documents.splice(idx, 1);
+    const recordsBefore = (state.records || []).length;
+    state.records = (state.records || []).filter(r => r.docId !== documentId);
+    auditEntry(state, "Deleted " + (doc.kind || "document").toLowerCase() + ": " + doc.name +
+      " (" + doc.date + ")" + (removedReadings
+        ? " and " + removedReadings + " reading(s) extracted from it"
+        : linked.length ? " (kept " + linked.length + " extracted reading(s))" : ""));
+    return { ok: true, removedDocument: doc.name, removedReadings: removedReadings,
+      keptReadings: opts.deleteLinkedReadings ? 0 : linked.length,
+      removedRecords: recordsBefore - state.records.length };
+  }
+  function deletePrescription(state, prescriptionId, actorRole) {
+    const blocked = patientOnly(actorRole); if (blocked) return blocked;
+    ensureIds(state);
+    const idx = (state.prescriptions || []).findIndex(rx => rx.id === prescriptionId);
+    if (idx < 0) return { ok: false, error: "Prescription not found." };
+    const rx = state.prescriptions[idx];
+    state.prescriptions.splice(idx, 1);
+    auditEntry(state, "Deleted prescription record: " + rx.date + " · " + rx.doctor +
+      " (" + (rx.items || []).length + " item(s))");
+    return { ok: true, removed: rx.date };
+  }
+  function deleteRecord(state, recordId, actorRole) {
+    const blocked = patientOnly(actorRole); if (blocked) return blocked;
+    ensureIds(state);
+    const idx = (state.records || []).findIndex(r => r.id === recordId);
+    if (idx < 0) return { ok: false, error: "Record not found." };
+    const rec = state.records[idx];
+    state.records.splice(idx, 1);
+    auditEntry(state, "Deleted history record: " + rec.title + " (" + rec.date + ")");
+    return { ok: true, removed: rec.title };
+  }
+
   var api = { loadState: loadState, saveState: saveState, resetState: resetState,
     deleteState: deleteState, hasState: hasState, emptyState: emptyState, seed: seed,
-    agentSummary: agentSummary, triage: triage, keyFor: keyFor, SEED_EMAIL: SEED_EMAIL };
+    agentSummary: agentSummary, triage: triage, keyFor: keyFor, SEED_EMAIL: SEED_EMAIL,
+    ensureIds: ensureIds, readingsFromDocument: readingsFromDocument,
+    deleteReading: deleteReading, editReading: editReading,
+    deleteDocument: deleteDocument, deletePrescription: deletePrescription,
+    deleteRecord: deleteRecord };
   global.DigiMedicData = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
 })(typeof window !== "undefined" ? window : globalThis);
