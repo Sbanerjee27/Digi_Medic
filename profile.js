@@ -52,7 +52,8 @@
     if (opts.requireFile !== false && !String(input.fileName || "").trim()) {
       errors.file = "Upload a prescription or test results file (PDF or image) — at least one is required.";
     }
-    if (input.fileName && !/\.(pdf|png|jpe?g|webp|heic|gif)$/i.test(input.fileName)) {
+    if (input.fileName && input.fileName !== "manual-entry" &&
+        !/\.(pdf|png|jpe?g|webp|heic|gif|txt)$/i.test(input.fileName)) {
       errors.file = "File must be a PDF or an image.";
     }
     return { ok: Object.keys(errors).length === 0, errors: errors, age: age };

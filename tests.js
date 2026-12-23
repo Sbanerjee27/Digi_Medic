@@ -4,6 +4,7 @@ const assert = require("assert");
 const Profile = require("./profile.js");
 const Meal = require("./meal-agent.js");
 const Agent = require("./agent.js");
+const Extract = require("./extract.js");
 
 let passed = 0;
 function check(name, fn) { fn(); passed++; console.log("✓", name); }
@@ -134,6 +135,57 @@ check("chatbot reports meal macros + recommendation", () => {
   assert.ok(ans.includes("55 g carbs") && ans.includes("7 g protein") && ans.includes("protein anchor"));
   const meals = Agent.answer(state, "patient", "What meals are logged?");
   assert.ok(meals.includes("📷"));
+});
+
+
+/* --- document extraction: real values only, wrong files rejected --- */
+check("lab report text extracts exactly the values in the document", () => {
+  const text = [
+    "ABC Diagnostics — Laboratory Report",
+    "Report Date: 03/12/2026",
+    "HbA1c 7.6 % (Ref 4.0-6.5)",
+    "Fasting Blood Sugar 142 mg/dL (Ref 70-110)",
+    "LDL Cholesterol 118 mg/dL",
+    "Blood Pressure 126/82 mmHg"
+  ].join("\n");
+  const r = Extract.parseMedicalText(text);
+  assert.strictEqual(r.ok, true);
+  assert.strictEqual(r.reportDate, "2026-12-03");
+  const byId = Object.fromEntries(r.extracted.map(e => [e.parameterId, e]));
+  assert.strictEqual(byId.hba1c.value, 7.6);
+  assert.strictEqual(byId.glucose.value, 142);
+  assert.strictEqual(byId.ldl.value, 118);
+  assert.strictEqual(byId.bp.value, 126);
+  assert.ok(byId.hba1c.snippet.includes("HbA1c 7.6"));
+  assert.strictEqual(byId.hba1c.date, "2026-12-03");
+});
+check("wrong file (invoice/receipt) is rejected with suro's message", () => {
+  const r = Extract.parseMedicalText("Tax Invoice\nTotal 1300\nDate 01/01/2026\nThank you for shopping");
+  assert.strictEqual(r.ok, false);
+  assert.strictEqual(r.extracted.length, 0);
+  assert.ok(r.message.startsWith("The file uploaded doesn't have medical details"));
+});
+check("wrong file never yields fabricated HbA1c 7.2 / fasting 130", () => {
+  for (const name of ["holiday-photo-notes", "lipid", "bp", "report"]) {
+    const r = Extract.parseMedicalText(name + " — no values here");
+    assert.strictEqual(r.extracted.length, 0, name);
+    assert.ok(!r.extracted.some(e => e.value === 7.2 || e.value === 130));
+  }
+  // And a real document with different values yields those, not defaults.
+  const r = Extract.parseMedicalText("HbA1c: 8.1%\nFBS 165 mg/dL");
+  assert.deepStrictEqual(r.extracted.map(e => e.value).sort((a,b)=>a-b), [8.1, 165]);
+});
+check("report date parsing: labelled, day-first, month names", () => {
+  assert.strictEqual(Extract.parseDateIn("Sample Collection Date: 15-01-2027"), "2027-01-15");
+  assert.strictEqual(Extract.parseDateIn("Reported on 3 Dec 2026"), "2026-12-03");
+  assert.strictEqual(Extract.parseDateIn("Date: December 3, 2026"), "2026-12-03");
+  assert.strictEqual(Extract.parseDateIn("no date at all"), null);
+});
+check("prescription text counts as medical details with no invented labs", () => {
+  const r = Extract.parseMedicalText("Rx\nTab. Metformin 500 mg twice daily after food\nDr. Sharma");
+  assert.strictEqual(r.ok, true);
+  assert.strictEqual(r.isPrescription, true);
+  assert.strictEqual(r.extracted.length, 0);
 });
 
 console.log("\n" + passed + " tests passed");

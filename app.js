@@ -5,17 +5,23 @@
   const Agent = window.DigiMedicAgent;
   const Profile = window.DigiMedicProfile;
   const MealAgent = window.DigiMedicMealAgent;
+  const Extract = window.DigiMedicExtract;
   const Config = window.DigiMedicConfig || { GOOGLE_CLIENT_ID: "", ALLOWLIST: { patient: [], doctor: [] } };
   let state = D.loadState();
   let session = Auth.loadSession(); // Google session or null
   let role = session ? session.role : null; // "patient" | "doctor"
   let tab = role === "doctor" ? "patients" : "dashboard";
-  let pendingUpload = null; // {fileName, extracted:[...]}
+  let pendingUpload = null; // {fileName, extracted:[...], reportDate, isPrescription}
+  let uploadError = "";
+  let uploadReading = false;
+  let manualEntry = false; // reports tab manual-entry form open
   let signInError = "";
   let identity = session ? { email: session.email, role: session.role } : null; // who is signed in (Google or test)
   let profile = identity ? Profile.getProfile(identity.email) : null;
-  let onboarding = null; // {fileName, fileKind, extracted} while completing first-time setup
+  let onboarding = null; // {fileName, fileKind, extracted, reportDate, isPrescription} — only set for ACCEPTED files
   let onboardingError = "";
+  let onboardingReading = false;
+  let onboardingManual = false; // manual-entry fallback (unreadable/rejected file)
   let mealPhoto = null; // {dataUrl, fileName}
   let mealItems = {}; // foodId -> portions (user-confirmed from photo)
   let mealAssessment = null; // MealAgent.assessMeal result (editable autofill)
@@ -27,6 +33,57 @@
   function audit(who, action) {
     state.audit.unshift({ at: new Date().toISOString().slice(0, 16).replace("T", " "), who, action });
     D.saveState(state);
+  }
+  /* Add user-verified extracted values to trends, creating the parameter
+     card first if this is a parameter we have never seen. Values come only
+     from the document (or explicit manual entry) — never invented. */
+  function addVerifiedValues(values) {
+    values.forEach(e => {
+      let param = state.parameters.find(x => x.id === e.parameterId);
+      if (!param) {
+        const cat = Extract.PARAMETERS.find(x => x.id === e.parameterId) || {};
+        param = { id: e.parameterId, name: e.label, unit: e.unit,
+                  refLow: cat.refLow || 0, refHigh: cat.refHigh || 0, points: [] };
+        state.parameters.push(param);
+      }
+      param.points.push({ date: e.date || today(), value: e.value });
+      param.points.sort((a, b) => a.date < b.date ? -1 : 1);
+    });
+  }
+  function verifyFieldsHtml(extracted, prefix) {
+    return extracted.map((e, i) => `
+      <label>${esc(e.label)} (${esc(e.unit)})</label>
+      <input type="number" step="any" id="${prefix}-verify-${i}" value="${e.value}">
+      <label>Reading date</label>
+      <input type="date" id="${prefix}-date-${i}" value="${esc(e.date || today())}" max="${today()}">
+      ${e.snippet ? `<p class="muted small">From your file: “${esc(e.snippet)}”</p>` : `<p class="muted small">Entered manually by you.</p>`}`).join("");
+  }
+  function readVerifyFields(extracted, prefix) {
+    return extracted.map((e, i) => {
+      const vEl = document.getElementById(prefix + "-verify-" + i);
+      const dEl = document.getElementById(prefix + "-date-" + i);
+      const v = vEl ? parseFloat(vEl.value) : e.value;
+      return { ...e, value: v, date: (dEl && dEl.value) || e.date || today() };
+    }).filter(e => !isNaN(e.value));
+  }
+  function manualValuesHtml(prefix) {
+    return `<div class="notice" style="margin-top:10px">
+      <strong>Manual entry</strong>
+      <p class="muted small">Type the values exactly as printed on your report/prescription. They enter your trends only after you submit/confirm.</p>
+      <label>HbA1c (%)</label><input type="number" step="any" id="${prefix}-manual-hba1c" placeholder="e.g. 7.6">
+      <label>Glucose (fasting) (mg/dL)</label><input type="number" step="any" id="${prefix}-manual-glucose" placeholder="e.g. 142">
+      <label>Reading date</label><input type="date" id="${prefix}-manual-date" value="${today()}" max="${today()}">
+    </div>`;
+  }
+  function readManualValues(prefix) {
+    const dateEl = document.getElementById(prefix + "-manual-date");
+    const date = (dateEl && dateEl.value) || today();
+    const out = [];
+    const h = parseFloat((document.getElementById(prefix + "-manual-hba1c") || {}).value);
+    const g = parseFloat((document.getElementById(prefix + "-manual-glucose") || {}).value);
+    if (!isNaN(h)) out.push({ parameterId: "hba1c", label: "HbA1c", value: h, unit: "%", date, snippet: "" });
+    if (!isNaN(g)) out.push({ parameterId: "glucose", label: "Glucose (fasting)", value: g, unit: "mg/dL", date, snippet: "" });
+    return out;
   }
 
   /* ---------- trendline rendering by point count ---------- */
@@ -135,7 +192,7 @@
       <div class="row">${userChip}<button class="btn secondary" id="signout">Sign out</button></div></header>
     <main class="wrap">
       <div class="banner">🧪 Test mode — fictional seed data. Not for real medical records yet.</div>
-      <nav class="tabs">${tabs.map(t => `<button data-tab="${t.id}" class="${tab === t.id ? "active" : ""}">${t.label}</button>`).join("")}</nav>
+      <nav class="tabs" aria-label="Main">${tabs.map(t => `<button data-tab="${t.id}" class="${tab === t.id ? "active" : ""}" aria-current="${tab === t.id ? "page" : "false"}"><span class="tab-icon" aria-hidden="true">${t.icon || ""}</span><span class="tab-full">${t.label}</span><span class="tab-short">${t.short || t.label}</span></button>`).join("")}</nav>
       ${body}
     </main>`;
     document.getElementById("signout").onclick = () => {
@@ -176,11 +233,14 @@
         <p class="muted small" id="ob-age"></p>
         <label>${isDoctor ? "Prescription or test results (sample for verification) *" : "Prescription OR test results *"}</label>
         <select id="ob-kind"><option>Test report</option><option>Prescription</option></select>
-        <input type="file" id="ob-file" accept=".pdf,image/*">
-        <p class="muted small">PDF or image, at least one file. Values are extracted (mock in test build) and you verify them before anything enters your trends.</p>
-        ${onboarding && onboarding.fileName ? `<div class="notice"><strong>${esc(onboarding.fileName)}</strong> selected.
-          ${extracted.length ? "<br>Extracted values to verify:" + extracted.map((e, i) =>
-            `<label>${esc(e.label)} (${esc(e.unit)})</label><input type="number" step="any" id="ob-verify-${i}" value="${e.value}">`).join("") : ""}</div>` : ""}
+        <input type="file" id="ob-file" accept=".pdf,image/*,.txt">
+        <p class="muted small">PDF or image, at least one file. On upload the agent reads the file: text-based PDFs are parsed in your browser and only values actually found in the document are shown for verification. If the file has no medical details it is rejected — nothing is invented. Photos/scanned PDFs can't be read yet (OCR in Phase 2); use manual entry for those.</p>
+        ${onboardingReading ? `<div class="notice" role="status">🤖 Reading your file…</div>` : ""}
+        ${onboarding && onboarding.fileName ? `<div class="notice"><strong>${esc(onboarding.fileName)}</strong> — medical details found ✅
+          ${extracted.length ? "<br>Values read from your file — verify before continuing:" + verifyFieldsHtml(extracted, "ob")
+            : "<br>Prescription details found; no lab values to add to trends."}</div>` : ""}
+        <button type="button" class="btn secondary" id="ob-manual-toggle" style="width:100%;margin-top:8px">${onboardingManual ? "Hide manual entry" : "Enter values manually instead"}</button>
+        ${onboardingManual ? manualValuesHtml("ob") : ""}
         <button class="btn" id="ob-submit" style="width:100%">Create my profile &amp; continue</button>
         <button class="btn secondary" id="ob-signout" style="width:100%;margin-top:8px">Sign out</button>
       </div>
@@ -191,61 +251,91 @@
       document.getElementById("ob-age").textContent =
         age !== null && age >= 0 ? "Age: " + age + " years" : "";
     };
-    const file = document.getElementById("ob-file");
-    file.onchange = () => {
-      if (!file.files.length) return;
-      onboarding = {
-        fileName: file.files[0].name,
-        fileKind: document.getElementById("ob-kind").value,
-        extracted: D.mockExtract(file.files[0].name)
-      };
-      onboardingError = "";
-      // keep typed values across re-render
-      const keep = { first: document.getElementById("ob-first").value, last: document.getElementById("ob-last").value, dob: dob.value };
-      renderOnboarding();
+    const keepTyped = () => ({
+      first: document.getElementById("ob-first").value,
+      last: document.getElementById("ob-last").value,
+      dob: document.getElementById("ob-dob").value,
+      kind: document.getElementById("ob-kind").value
+    });
+    const restoreTyped = keep => {
       document.getElementById("ob-first").value = keep.first;
       document.getElementById("ob-last").value = keep.last;
       document.getElementById("ob-dob").value = keep.dob;
+      document.getElementById("ob-kind").value = keep.kind;
       document.getElementById("ob-dob").dispatchEvent(new Event("change"));
+    };
+    const file = document.getElementById("ob-file");
+    file.onchange = () => {
+      if (!file.files.length) return;
+      const chosen = file.files[0];
+      const keep = keepTyped();
+      onboardingReading = true; onboardingError = ""; onboarding = null;
+      renderOnboarding(); restoreTyped(keep);
+      // The agent reads the actual file. Only an accepted file (medical
+      // details found) is stored in `onboarding`; anything else is rejected
+      // with an explanation and records nothing.
+      Extract.readFile(chosen).then(result => {
+        onboardingReading = false;
+        if (result.ok) {
+          onboarding = {
+            fileName: chosen.name, fileKind: keep.kind,
+            extracted: result.extracted, reportDate: result.reportDate,
+            isPrescription: result.isPrescription
+          };
+          onboardingError = "";
+        } else {
+          onboarding = null;
+          onboardingError = result.message;
+        }
+        renderOnboarding(); restoreTyped(keep);
+      });
+    };
+    document.getElementById("ob-manual-toggle").onclick = () => {
+      const keep = keepTyped();
+      onboardingManual = !onboardingManual;
+      renderOnboarding(); restoreTyped(keep);
     };
     document.getElementById("ob-signout").onclick = () => {
       Auth.clearSession(); session = null; role = null; identity = null; profile = null; onboarding = null; render();
     };
     document.getElementById("ob-submit").onclick = () => {
+      if (onboardingReading) { onboardingError = "Still reading your file — one moment."; return; }
+      const manual = onboardingManual ? readManualValues("ob") : [];
+      const usingManual = !onboarding && manual.length > 0;
       const input = {
         firstName: document.getElementById("ob-first").value,
         lastName: document.getElementById("ob-last").value,
-        dob: dob.value,
-        fileName: onboarding ? onboarding.fileName : "",
-        fileKind: document.getElementById("ob-kind").value
+        dob: document.getElementById("ob-dob").value,
+        fileName: onboarding ? onboarding.fileName : (usingManual ? "manual-entry" : ""),
+        fileKind: onboarding ? document.getElementById("ob-kind").value : "Manual entry"
       };
+      if (!onboarding && !usingManual) {
+        onboardingError = onboardingError ||
+          "Upload a prescription or test-results file with medical details, or enter values manually.";
+        const keep = keepTyped(); renderOnboarding(); restoreTyped(keep); return;
+      }
       const result = Profile.createProfile(identity.email, role, input);
       if (!result.ok) {
         onboardingError = Object.values(result.errors).join(" ");
-        const keep = { first: input.firstName, last: input.lastName, dob: input.dob };
-        renderOnboarding();
-        document.getElementById("ob-first").value = keep.first;
-        document.getElementById("ob-last").value = keep.last;
-        document.getElementById("ob-dob").value = keep.dob;
-        return;
+        const keep = keepTyped(); renderOnboarding(); restoreTyped(keep); return;
       }
       profile = result.profile;
-      // Verified extracted values enter trends; document + record are filed.
-      (onboarding.extracted || []).forEach((e, i) => {
-        const el = document.getElementById("ob-verify-" + i);
-        const v = el ? parseFloat(el.value) : e.value;
-        const param = state.parameters.find(x => x.id === e.parameterId);
-        if (param && !isNaN(v) && role === "patient") param.points.push({ date: today(), value: v });
-      });
-      state.documents.unshift({ id: "doc" + Date.now(), date: today(), kind: input.fileKind, name: input.fileName, storageKey: "test/onboarding/" + input.fileName, verified: true });
-      state.records.unshift({ date: today(), type: input.fileKind, title: "Onboarding upload (verified)", detail: input.fileName });
+      // Only verified values (read from the file, or explicitly typed) enter trends.
+      const verified = onboarding ? readVerifyFields(onboarding.extracted || [], "ob") : manual;
+      if (role === "patient") addVerifiedValues(verified);
+      if (onboarding) {
+        state.documents.unshift({ id: "doc" + Date.now(), date: onboarding.reportDate || today(), kind: input.fileKind, name: input.fileName, storageKey: "test/onboarding/" + input.fileName, verified: true });
+        state.records.unshift({ date: onboarding.reportDate || today(), type: input.fileKind, title: "Onboarding upload (verified)", detail: input.fileName + (verified.length ? " — " + verified.map(e => e.label + " " + e.value + " " + e.unit).join(", ") : "") });
+      } else {
+        state.records.unshift({ date: today(), type: "Manual entry", title: "Onboarding values (manual entry, verified)", detail: verified.map(e => e.label + " " + e.value + " " + e.unit).join(", ") });
+      }
       if (role === "patient") {
         state.patient.name = Profile.fullName(profile);
         state.patient.age = result.age;
       }
       audit(role === "doctor" ? "Doctor" : "Patient", "Completed onboarding profile (" + identity.email + ")");
       D.saveState(state);
-      onboarding = null; onboardingError = "";
+      onboarding = null; onboardingError = ""; onboardingManual = false;
       tab = role === "doctor" ? "patients" : "dashboard";
       render();
     };
@@ -273,18 +363,24 @@
   function patientReports() {
     let verify = "";
     if (pendingUpload) {
-      verify = `<div class="card"><h2>Verify extracted values</h2>
-        <p class="muted">From <strong>${esc(pendingUpload.fileName)}</strong> (mock extraction). Nothing enters your trends until you confirm.</p>
-        ${pendingUpload.extracted.map((e, i) => `<label>${esc(e.label)} (${esc(e.unit)})</label>
-          <input type="number" step="any" id="verify-${i}" value="${e.value}">`).join("")}
+      verify = `<div class="card"><h2>Verify values read from your file</h2>
+        <p class="muted">From <strong>${esc(pendingUpload.fileName)}</strong>${pendingUpload.reportDate ? " · report date " + esc(pendingUpload.reportDate) : ""}. Only values actually found in the document are shown, with the line each came from. Nothing enters your trends until you confirm.</p>
+        ${pendingUpload.extracted.length ? verifyFieldsHtml(pendingUpload.extracted, "up")
+          : "<p class=\"muted\">Prescription details found; no lab values to add to trends.</p>"}
         <div class="row"><button class="btn" id="confirm-upload">Confirm &amp; add to trends</button>
         <button class="btn secondary" id="cancel-upload">Discard</button></div></div>`;
     }
     return `${verify}
     <div class="card"><h2>Upload test report / prescription</h2>
-      <p class="muted">PDF or image. In production the file goes to encrypted object storage and extracted values to Postgres — here it stays in your browser.</p>
-      <input type="file" id="upload" accept=".pdf,image/*">
-      <p class="muted small">Try a file named with “lipid” or “bp” to see different mock extractions.</p></div>
+      ${uploadError ? `<div class="banner error-banner" role="alert">${esc(uploadError)}</div>` : ""}
+      ${uploadReading ? `<div class="notice" role="status">🤖 Reading your file…</div>` : ""}
+      <p class="muted">The agent reads the file before accepting it. Text-based PDFs are parsed in your browser; only values found in the document reach verification. A file without medical details is rejected and nothing is recorded. Photos/scanned PDFs can't be read yet (OCR in Phase 2) — use manual entry for those.</p>
+      <label>Document type</label>
+      <select id="upload-kind"><option>Test report</option><option>Prescription</option></select>
+      <input type="file" id="upload" accept=".pdf,image/*,.txt">
+      <button type="button" class="btn secondary" id="manual-toggle">${manualEntry ? "Hide manual entry" : "Enter values manually"}</button>
+      ${manualEntry ? manualValuesHtml("up") + `<button class="btn" id="manual-add" style="margin-top:10px">Add manual values to trends</button>` : ""}
+      <p class="muted small">In production the file goes to encrypted object storage and extracted values to Postgres — here it stays in your browser.</p></div>
     <div class="card"><h2>Test reports &amp; documents</h2>
       <ul class="list">${state.documents.map(d => `<li><strong>${esc(d.name)}</strong> <span class="pill ${d.verified ? "stable" : "attention"}">${d.verified ? "Verified" : "Pending"}</span><br><span class="muted">${esc(d.date)} · ${esc(d.kind)} · storage key: ${esc(d.storageKey)}</span></li>`).join("")}</ul></div>`;
   }
@@ -362,9 +458,11 @@
 
   function renderPatient() {
     const tabs = [
-      { id: "dashboard", label: "Dashboard" }, { id: "records", label: "Records" },
-      { id: "reports", label: "Reports & upload" }, { id: "meals", label: "Meals" },
-      { id: "access", label: "Access & audit" }
+      { id: "dashboard", label: "Dashboard", short: "Home", icon: "🏠" },
+      { id: "records", label: "Records", short: "Records", icon: "🗂️" },
+      { id: "reports", label: "Reports & upload", short: "Reports", icon: "📄" },
+      { id: "meals", label: "Meals", short: "Meals", icon: "🍽️" },
+      { id: "access", label: "Access & audit", short: "Access", icon: "🔐" }
     ];
     const body = { dashboard: patientDashboard, records: patientRecords, reports: patientReports, meals: patientMeals, access: patientAccess }[tab]();
     shell("Patient", tabs, body);
@@ -372,23 +470,49 @@
     const up = document.getElementById("upload");
     if (up) up.onchange = () => {
       if (!up.files.length) return;
-      pendingUpload = { fileName: up.files[0].name, extracted: D.mockExtract(up.files[0].name) };
+      const chosen = up.files[0];
+      const kind = (document.getElementById("upload-kind") || {}).value || "Test report";
+      uploadReading = true; uploadError = ""; pendingUpload = null;
       render();
+      Extract.readFile(chosen).then(result => {
+        uploadReading = false;
+        if (result.ok) {
+          pendingUpload = {
+            fileName: chosen.name, kind,
+            extracted: result.extracted, reportDate: result.reportDate,
+            isPrescription: result.isPrescription
+          };
+          uploadError = "";
+        } else {
+          // Rejected/unreadable: no record, no trend change.
+          pendingUpload = null;
+          uploadError = result.message;
+        }
+        render();
+      });
     };
     const confirm = document.getElementById("confirm-upload");
     if (confirm) confirm.onclick = () => {
-      pendingUpload.extracted.forEach((e, i) => {
-        const v = parseFloat(document.getElementById("verify-" + i).value);
-        const p = state.parameters.find(x => x.id === e.parameterId);
-        if (p && !isNaN(v)) p.points.push({ date: today(), value: v });
-      });
-      state.documents.unshift({ id: "doc" + Date.now(), date: today(), kind: "Test report", name: pendingUpload.fileName, storageKey: "test/" + pendingUpload.fileName, verified: true });
-      state.records.unshift({ date: today(), type: "Lab report", title: "Uploaded report (verified)", detail: pendingUpload.extracted.map(e => e.label).join(", ") });
-      audit("Patient", "Uploaded & verified report: " + pendingUpload.fileName);
-      pendingUpload = null; D.saveState(state); tab = "dashboard"; render();
+      const verified = readVerifyFields(pendingUpload.extracted, "up");
+      addVerifiedValues(verified);
+      state.documents.unshift({ id: "doc" + Date.now(), date: pendingUpload.reportDate || today(), kind: pendingUpload.kind, name: pendingUpload.fileName, storageKey: "test/" + pendingUpload.fileName, verified: true });
+      state.records.unshift({ date: pendingUpload.reportDate || today(), type: pendingUpload.kind === "Prescription" ? "Prescription" : "Lab report", title: "Uploaded " + pendingUpload.kind.toLowerCase() + " (verified)", detail: verified.length ? verified.map(e => e.label + " " + e.value + " " + e.unit).join(", ") : pendingUpload.fileName });
+      audit("Patient", "Uploaded & verified " + pendingUpload.kind.toLowerCase() + ": " + pendingUpload.fileName);
+      pendingUpload = null; uploadError = ""; D.saveState(state); tab = "dashboard"; render();
     };
     const cancel = document.getElementById("cancel-upload");
     if (cancel) cancel.onclick = () => { pendingUpload = null; render(); };
+    const manualToggle = document.getElementById("manual-toggle");
+    if (manualToggle) manualToggle.onclick = () => { manualEntry = !manualEntry; render(); };
+    const manualAdd = document.getElementById("manual-add");
+    if (manualAdd) manualAdd.onclick = () => {
+      const values = readManualValues("up");
+      if (!values.length) { uploadError = "Enter at least one value (HbA1c or fasting glucose) for manual entry."; render(); return; }
+      addVerifiedValues(values);
+      state.records.unshift({ date: values[0].date, type: "Manual entry", title: "Values entered manually (verified)", detail: values.map(e => e.label + " " + e.value + " " + e.unit).join(", ") });
+      audit("Patient", "Added manually entered values");
+      manualEntry = false; uploadError = ""; D.saveState(state); tab = "dashboard"; render();
+    };
     const mealPhotoInput = document.getElementById("meal-photo");
     if (mealPhotoInput) mealPhotoInput.onchange = () => {
       const file = mealPhotoInput.files[0];
@@ -480,7 +604,10 @@
   }
 
   function renderDoctor() {
-    const tabs = [{ id: "patients", label: "Patients" }, { id: "record", label: "Patient record" }];
+    const tabs = [
+      { id: "patients", label: "Patients", short: "Patients", icon: "🧑‍🤝‍🧑" },
+      { id: "record", label: "Patient record", short: "Record", icon: "🗂️" }
+    ];
     let body = "";
     if (!state.consent.doctorAccess) {
       body = `<div class="card"><h2>🔒 No patient access</h2>

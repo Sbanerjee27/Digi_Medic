@@ -37,18 +37,29 @@ Or just open `index.html` in a browser.
    `config.js` — details in [SETUP-GOOGLE-SIGNIN.md](SETUP-GOOGLE-SIGNIN.md).
    Clearly-labelled **test entry** as Patient or Doctor remains available
    as a secondary fallback. Non-allowlisted Gmails are rejected.
-2. **Patient dashboard** — trendline cards that behave honestly by data-point count:
+2. **Mobile navigation** — on phones the sections (Home, Records, Reports,
+   **Meals**, Access) live in a fixed bottom tab bar, always visible; the
+   🤖 agent button floats above it.
+3. **Patient dashboard** — trendline cards that behave honestly by data-point count:
    0 points = empty state, 1 = value against reference band, 2 = dots + dashed
    connector + delta ("not yet a trend"), 3+ = full trendline. Next test date and a
    mock grounded agent summary included.
-3. **Reports & upload** — upload any PDF/image; mock-extracted values appear for
-   **verification** and only enter trends after you confirm. (File names containing
-   `lipid` or `bp` extract different parameters.)
+3. **Reports & upload** — the agent **reads the file before accepting it**.
+   Text-based PDFs are parsed in your browser (pdf.js); only values actually
+   found in the document (HbA1c, fasting/postprandial/random glucose, BP,
+   lipids, creatinine, TSH, weight) appear for **verification**, each with the
+   line it came from and the report date, and only enter trends after you
+   confirm. A file with no medical details is rejected — *"The file uploaded
+   doesn't have medical details"* — and nothing is recorded; values are never
+   invented. Photos and scanned/image-only PDFs can't be read yet (no OCR in
+   this static build): the app says so and offers **manual entry** instead.
+   OCR arrives with the Phase 2 backend. The same reading/rejection applies
+   to the onboarding upload.
 4. **New-user onboarding** — sign in with a Gmail that has no Digi Medic
    profile yet and you land on a one-time setup page before the dashboard:
    **first name, last name, date of birth (age shown), and a prescription OR
-   test-results upload** (PDF/image; extracted values verified before entering
-   trends). Returning users go straight to the dashboard. No second Gmail
+   test-results upload** (PDF/image; the file is read on upload, non-medical
+   files are rejected, extracted values verified before entering trends). Returning users go straight to the dashboard. No second Gmail
    handy? Use **“Test as new user (onboarding)”** on the sign-in screen — it
    simulates a fresh Gmail every time. Profile details can be edited later
    under **Access & audit → My profile**. Test phase: profile registry lives
@@ -92,7 +103,7 @@ data-layer boundary (`data.js`) where production services slot in.
 |---|---|---|
 | Structured values | Browser `localStorage` seed | PostgreSQL (Supabase, Mumbai region) + row-level security |
 | Report/prescription files | File name only | Encrypted object storage (S3-compatible), signed URLs — never DB blobs |
-| Extraction | `mockExtract()` | OCR + structured extraction, human verification before trends |
+| Extraction | `extract.js`: pdf.js text extraction + lab-value parser, rejection of non-medical files, manual-entry fallback | OCR + structured extraction, human verification before trends |
 | Profiles/onboarding | `profile.js` localStorage registry keyed by Gmail | Supabase `profiles` table + RLS; files in encrypted object storage |
 | Meal photo agent | `meal-agent.js` confirmed-items estimator + nutrition table | Vision LLM assessment endpoint feeding the same editable autofill |
 | Agent | `agent.js` grounded chat responder + `agentSummary()` mock | Grounded agent: tools for exact numbers, RAG over guidelines with citations; no diagnosis/dose changes |
@@ -120,11 +131,12 @@ data-layer boundary (`data.js`) where production services slot in.
 
 - `index.html` — entry page
 - `styles.css` — mobile-responsive styling
-- `data.js` — data layer + seed data + mock extraction/agent/triage (swap points documented)
+- `data.js` — data layer + seed data + agent summary/triage (swap points documented)
 - `app.js` — patient & doctor UI + agent chat widget
 - `agent.js` — grounded chatbot responder (reads current state, consent-aware)
 - `profile.js` — new-user onboarding: profile registry, validation, routing
 - `meal-agent.js` — meal-photo assessment: nutrition table, macros, recommendation
+- `extract.js` — document reading: pdf.js text extraction, lab-value parser, non-medical-file rejection
 - `tests.js` — node tests (`node tests.js`)
 - `auth.js` — Google Identity Services sign-in, session, allowlist role mapping
 - `config.js` — Google Client ID (wired) + invite allowlist

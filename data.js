@@ -3,7 +3,7 @@
    Swap points for production (see README + PRODUCT-PLAN.md):
    - loadState/saveState  -> Supabase Postgres (structured observations) + RLS
    - documents[].storageKey -> encrypted object storage (S3-compatible) signed URLs
-   - mockExtract()        -> OCR + LLM extraction service with human verification
+   - extract.js readFile()-> OCR + LLM extraction service with human verification
    - agentSummary()       -> grounded agent (tools for numbers, RAG for guidelines)
    - auth (app.js)        -> OIDC (Google/Apple) + passkey, invite-only, MFA for doctor
 */
@@ -63,22 +63,6 @@
   function saveState(s) { try { localStorage.setItem(KEY, JSON.stringify(s)); } catch (e) {} }
   function resetState() { const s = seed(); saveState(s); return s; }
 
-  /* Mock extraction: in production this is OCR + structured extraction.
-     Values NEVER enter trends until the patient confirms them. */
-  function mockExtract(fileName) {
-    const lower = (fileName || "").toLowerCase();
-    if (lower.includes("lipid") || lower.includes("chol")) {
-      return [{ parameterId: "ldl", label: "LDL cholesterol", value: 118, unit: "mg/dL" }];
-    }
-    if (lower.includes("bp") || lower.includes("pressure")) {
-      return [{ parameterId: "bp", label: "Blood pressure (systolic)", value: 122, unit: "mmHg" }];
-    }
-    return [
-      { parameterId: "hba1c", label: "HbA1c", value: 7.2, unit: "%" },
-      { parameterId: "glucose", label: "Glucose (fasting)", value: 121, unit: "mg/dL" }
-    ];
-  }
-
   /* Mock agent summary: grounded style. Numbers come from state (exact),
      guidance is general with reference placeholders. No diagnosis, no doses. */
   function agentSummary(state) {
@@ -105,5 +89,5 @@
     return { status: attention ? "Attention needed" : "Stable", reasons: reasons.length ? reasons : ["All measured parameters within reference"] };
   }
 
-  window.DigiMedicData = { loadState, saveState, resetState, mockExtract, agentSummary, triage };
+  window.DigiMedicData = { loadState, saveState, resetState, agentSummary, triage };
 })();
