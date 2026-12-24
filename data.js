@@ -38,9 +38,9 @@
       parameters: [
         { id: "glucose", name: "Glucose (fasting)", unit: "mg/dL", refLow: 70, refHigh: 130, points: [
           { id: "pt-g1", date: "2026-09-10", value: 168 }, { id: "pt-g2", date: "2026-10-08", value: 152 },
-          { id: "pt-g3", date: "2026-11-05", value: 141 }, { id: "pt-g4", date: "2026-12-03", value: 128 } ] },
+          { id: "pt-g3", date: "2026-11-05", value: 141 }, { id: "pt-g4", date: "2026-12-03", value: 128, sourceDocId: "doc1", sourceLine: "Glucose (fasting) 128 mg/dL (test report line)" } ] },
         { id: "hba1c", name: "HbA1c", unit: "%", refLow: 4.0, refHigh: 6.5, points: [
-          { id: "pt-h1", date: "2026-09-10", value: 8.4 }, { id: "pt-h2", date: "2026-12-03", value: 7.6 } ] },
+          { id: "pt-h1", date: "2026-09-10", value: 8.4, sourceDocId: "doc3", sourceLine: "HbA1c 8.4 % (test report line)" }, { id: "pt-h2", date: "2026-12-03", value: 7.6, sourceDocId: "doc1", sourceLine: "HbA1c 7.6 % (test report line)" } ] },
         { id: "bp", name: "Blood pressure (systolic)", unit: "mmHg", refLow: 90, refHigh: 120, points: [
           { id: "pt-b1", date: "2026-12-03", value: 126 } ] },
         { id: "ldl", name: "LDL cholesterol", unit: "mg/dL", refLow: 0, refHigh: 100, points: [] }
@@ -129,10 +129,11 @@
     const h = state.parameters.find(p => p.id === "hba1c");
     const last = a => a.points[a.points.length - 1];
     const lines = [];
-    if (h && h.points.length >= 2) lines.push(`HbA1c moved from ${h.points[0].value}% to ${last(h).value}% — direction is improving, still above the ${h.refHigh}% reference top.`);
-    if (g && g.points.length) lines.push(`Latest fasting glucose is ${last(g).value} mg/dL (${last(g).date}), inside the ${g.refLow}–${g.refHigh} reference band.`);
+    const src = pt => pt.sourceLine ? ` [source: ${pt.date} reading — “${pt.sourceLine}”]` : ` [source: ${pt.date} verified reading]`;
+    if (h && h.points.length >= 2) lines.push(`HbA1c moved from ${h.points[0].value}% to ${last(h).value}% — direction is improving, still above the ${h.refHigh}% reference top.${src(h.points[0])}${src(last(h))}`);
+    if (g && g.points.length) lines.push(`Latest fasting glucose is ${last(g).value} mg/dL (${last(g).date}), inside the ${g.refLow}–${g.refHigh} reference band.${src(last(g))}`);
     const peaks = state.meals.filter(m => m.glucoseAfter > 200);
-    if (peaks.length) lines.push(`${peaks.length} logged meal(s) peaked above your 200 mg/dL target — post-meal walks and protein-first ordering are commonly recommended strategies [ref: ADA Standards of Care, lifestyle section].`);
+    if (peaks.length) lines.push(`${peaks.length} logged meal(s) peaked above your 200 mg/dL target (${peaks.map(m => `${m.name}, ${m.glucoseAfter} mg/dL on ${m.date}`).join("; ")}) [source: meal log] — post-meal walks and protein-first ordering are commonly recommended strategies [ref: ADA Standards of Care, lifestyle section].`);
     lines.push(state.nextTest ? `Next scheduled test: ${state.nextTest.name} on ${state.nextTest.date}.` : "No next test scheduled yet — upload a report to start your trends.");
     return lines;
   }
@@ -288,13 +289,44 @@
     return { ok: true, removed: rec.title };
   }
 
+  /* ---------- approval-before-write proposals ----------
+     Anything an agent proposes (extracted readings, a meal entry, a
+     correction) starts life as a proposal OUTSIDE the records. It may
+     enter records/trends only after the patient explicitly approves it
+     (editing the payload first is allowed); rejecting it writes nothing.
+     The UI drives these transitions; proposalCanWrite is the gate every
+     agent-proposed write must pass. */
+  function makeProposal(kind, payload, sourceLabel) {
+    return { id: uid("prop-"), kind: kind, payload: payload,
+      source: sourceLabel || "", status: "proposed",
+      createdAt: new Date().toISOString() };
+  }
+  function approveProposal(proposal, editedPayload) {
+    if (!proposal || proposal.status !== "proposed")
+      return { ok: false, error: "Only a pending proposal can be approved." };
+    if (editedPayload !== undefined) proposal.payload = editedPayload;
+    proposal.status = "approved";
+    return { ok: true, proposal: proposal };
+  }
+  function rejectProposal(proposal) {
+    if (!proposal || proposal.status !== "proposed")
+      return { ok: false, error: "Only a pending proposal can be rejected." };
+    proposal.status = "rejected";
+    return { ok: true, proposal: proposal };
+  }
+  function proposalCanWrite(proposal) {
+    return !!proposal && proposal.status === "approved";
+  }
+
   var api = { loadState: loadState, saveState: saveState, resetState: resetState,
     deleteState: deleteState, hasState: hasState, emptyState: emptyState, seed: seed,
     agentSummary: agentSummary, triage: triage, keyFor: keyFor, SEED_EMAIL: SEED_EMAIL,
     ensureIds: ensureIds, readingsFromDocument: readingsFromDocument,
     deleteReading: deleteReading, editReading: editReading,
     deleteDocument: deleteDocument, deletePrescription: deletePrescription,
-    deleteRecord: deleteRecord };
+    deleteRecord: deleteRecord, makeProposal: makeProposal,
+    approveProposal: approveProposal, rejectProposal: rejectProposal,
+    proposalCanWrite: proposalCanWrite };
   global.DigiMedicData = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
 })(typeof window !== "undefined" ? window : globalThis);

@@ -291,6 +291,34 @@ scenario("Privacy/assets", "privacy page + index asset wiring present", () => {
     assert.ok(fs.existsSync(path.join(__dirname, f)), f);
 });
 
+
+scenario("Citations/approval", "chat citations + proposal approve/reject UI present; rejected proposal writes nothing", () => {
+  const app = fs.readFileSync(path.join(__dirname, "app.js"), "utf8");
+  for (const marker of ["answerWithCitations", "chat-sources", "Sources",
+    "Proposal awaiting your approval", "Approve this reading (uncheck to reject it",
+    "Approve &amp; add approved readings", "Reject proposal",
+    "Proposed meal entry — not logged yet", "reject-meal-proposal",
+    "Approve &amp; log meal", "proposalCanWrite", "readVerifyDecisions",
+    "sourceLine"])
+    assert.ok(app.includes(marker), marker);
+  const css = fs.readFileSync(path.join(__dirname, "styles.css"), "utf8");
+  assert.ok(css.includes(".chat-sources") && css.includes(".proposal-banner"));
+  // Journey: extracted proposal rejected -> state untouched; approved -> writable.
+  const ws = Data.emptyState("P", 33);
+  const before = JSON.stringify(ws.parameters);
+  const pr = Data.makeProposal("extracted-readings", [{ parameterId: "hba1c", value: 5.4 }], "lab.pdf");
+  Data.rejectProposal(pr);
+  assert.strictEqual(Data.proposalCanWrite(pr), false);
+  assert.strictEqual(JSON.stringify(ws.parameters), before);
+  // Chat answer over approved data cites it; empty workspace says no record.
+  ws.parameters.find(x => x.id === "hba1c").points.push(
+    { id: "pt1", date: "2026-11-02", value: 5.4, sourceLine: "Hba1c 5.40 %", sourceDocName: "lab.pdf" });
+  const r = Agent.answerWithCitations(ws, "patient", "Latest HbA1c?");
+  assert.ok(r.citations[0].source.includes("lab.pdf"));
+  assert.ok(Agent.answer(Data.emptyState("Q", 40), "patient", "Latest HbA1c?")
+    .startsWith("No record found"));
+});
+
 console.log("\nE2E scenarios: " + passed + " passed, " + failed + " failed");
 if (process.env.E2E_JSON) fs.writeFileSync(process.env.E2E_JSON, JSON.stringify(results, null, 2));
 process.exit(failed ? 1 : 0);

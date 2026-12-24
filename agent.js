@@ -2,7 +2,10 @@
  *
  * Grounded responder: every number in an answer is read from the app's
  * current state (seed data + anything the user added this session) and
- * cited with its date. It never diagnoses and never advises medication or
+ * cited to the exact source record (type, date, value and source line /
+ * document where available) in a visible Sources list. When no matching
+ * record exists it says "No record found" and invents nothing. It never
+ * diagnoses and never advises medication or
  * dose changes; red-flag symptoms are escalated to a clinician.
  *
  * Production swap point: replace answer() with a server-side grounded
@@ -18,17 +21,55 @@
   function last(p) { return p.points[p.points.length - 1]; }
   function fmtDate(d) { return d; }
 
-  function describeParam(p) {
+  /* --- citations: exact source records behind an answer --- */
+  function cite(collector, c) {
+    if (!collector) return;
+    var key = [c.type, c.date || "", c.label || "", c.value || "", c.source || ""].join("|");
+    if (collector.some(function (x) { return x.key === key; })) return;
+    collector.push({ key: key, type: c.type, date: c.date || null, label: c.label || "",
+      value: c.value || "", source: c.source || "" });
+  }
+  function docName(state, pt) {
+    if (pt.sourceDocName) return pt.sourceDocName;
+    if (pt.sourceDocId && state.documents) {
+      var d = state.documents.find(function (x) { return x.id === pt.sourceDocId; });
+      if (d) return d.name;
+    }
+    return "";
+  }
+  function citeReading(state, collector, p, pt) {
+    cite(collector, { type: "Reading", date: pt.date, label: p.name,
+      value: pt.value + " " + p.unit,
+      source: pt.sourceLine ? "\u201c" + pt.sourceLine + "\u201d" + (docName(state, pt) ? " — " + docName(state, pt) : "")
+        : (docName(state, pt) || "verified record in Digi Medic") });
+  }
+  function citeMeal(collector, m) {
+    cite(collector, { type: "Meal", date: m.date, label: m.name,
+      value: m.glucoseAfter ? "peak " + m.glucoseAfter + " mg/dL" : "no peak recorded",
+      source: m.identified ? "identified from photo: " + m.identified.label : "meal log" });
+  }
+  function formatCitations(citations) {
+    if (!citations.length) return "";
+    return "\n\nSources:\n" + citations.map(function (c, i) {
+      return "[" + (i + 1) + "] " + c.type + (c.date ? " · " + c.date : "") +
+        (c.label ? " · " + c.label : "") + (c.value ? " · " + c.value : "") +
+        (c.source ? " — " + c.source : "");
+    }).join("\n");
+  }
+
+  function describeParam(state, p, collector) {
     if (!p.points.length) {
-      return "I have no " + p.name + " readings yet — 0 data points, so there is nothing to report. Upload a report containing " +
+      return "No record found for " + p.name + " — 0 readings in your records, so there is nothing to report. Upload a report containing " +
         p.name + " and verify the value, and I will be able to answer from it. (Reference band: " + p.refLow + "–" + p.refHigh + " " + p.unit + ".)";
     }
     var l = last(p);
+    citeReading(state, collector, p, l);
     var where = l.value > p.refHigh ? "above" : (l.value < p.refLow ? "below" : "inside");
     var s = "Latest " + p.name + ": " + l.value + " " + p.unit + " on " + fmtDate(l.date) +
       " — " + where + " the reference band (" + p.refLow + "–" + p.refHigh + " " + p.unit + ").";
     if (p.points.length >= 2) {
       var first = p.points[0];
+      citeReading(state, collector, p, first);
       var delta = +(l.value - first.value).toFixed(1);
       var dir = delta < 0 ? "down" : (delta > 0 ? "up" : "unchanged");
       s += " Across " + p.points.length + " reading(s) it has moved " + dir +
@@ -41,24 +82,27 @@
     return s;
   }
 
-  function summary(state) {
-    var lines = state.parameters.map(describeParam);
+  function summary(state, collector) {
+    var lines = state.parameters.map(function (p) { return describeParam(state, p, collector); });
     var peaks = state.meals.filter(function (m) { return m.glucoseAfter > 200; });
+    peaks.forEach(function (m) { citeMeal(collector, m); });
+    if (state.nextTest) cite(collector, { type: "Scheduled test", date: state.nextTest.date, label: state.nextTest.name, value: state.nextTest.lab, source: "Digi Medic schedule" });
     lines.push(peaks.length
       ? peaks.length + " logged meal(s) peaked above the 200 mg/dL target (" +
         peaks.map(function (m) { return m.name + ", " + m.glucoseAfter + " mg/dL on " + m.date; }).join("; ") + ")."
-      : "No logged meal has peaked above the 200 mg/dL target.");
+      : "No record found of a logged meal peaking above the 200 mg/dL target.");
     lines.push(state.nextTest
       ? "Next scheduled test: " + state.nextTest.name + " on " + state.nextTest.date + " at " + state.nextTest.lab + "."
-      : "No next test is scheduled yet.");
+      : "No record found for a next scheduled test.");
     return lines.join("\n");
   }
 
-  function triageText(state) {
+  function triageText(state, collector) {
     var reasons = [];
     state.parameters.forEach(function (p) {
       if (!p.points.length) { reasons.push(p.name + ": no data yet"); return; }
       var l = last(p);
+      citeReading(state, collector, p, l);
       if (l.value > p.refHigh) reasons.push(p.name + " " + l.value + " " + p.unit + " (" + l.date + ") above reference " + p.refLow + "–" + p.refHigh);
     });
     var attention = reasons.some(function (r) { return r.indexOf("above reference") !== -1; });
@@ -90,7 +134,7 @@
     return null;
   }
 
-  function answer(state, role, question) {
+  function answerInternal(state, role, question, collector) {
     var q = " " + String(question || "").toLowerCase().trim() + " ";
     var refusal = gate(state, role, question);
     if (refusal) return refusal;
@@ -103,21 +147,24 @@
         (role === "doctor" ? "; and why the patient is categorised attention-needed or stable" : "") +
         ". I cite the values and dates I use, and I say so when data is missing.";
     }
-    if (/(summary|summarise|summarize|overview|how am i|how is the patient|health status)/.test(q)) return summary(state);
-    if (/(attention|stable|categor|triage|flag)/.test(q)) return triageText(state);
+    if (/(summary|summarise|summarize|overview|how am i|how is the patient|health status)/.test(q)) return summary(state, collector);
+    if (/(attention|stable|categor|triage|flag)/.test(q)) return triageText(state, collector);
     if (/(next test|upcoming test|scheduled|appointment)/.test(q)) {
+      if (state.nextTest) cite(collector, { type: "Scheduled test", date: state.nextTest.date, label: state.nextTest.name, value: state.nextTest.lab, source: "Digi Medic schedule" });
       return state.nextTest
         ? "Next scheduled test: " + state.nextTest.name + " on " + state.nextTest.date + " at " + state.nextTest.lab + "."
-        : "No next test is scheduled yet in your Digi Medic workspace.";
+        : "No record found for a next scheduled test in your Digi Medic workspace.";
     }
     if (/(consent|doctor access|who can see|permission)/.test(q)) {
+      cite(collector, { type: "Consent record", date: state.consent.grantedOn || null, label: "Doctor access", value: state.consent.doctorAccess ? "granted" : "revoked", source: state.consent.scope });
       return state.consent.doctorAccess
         ? "Doctor access is granted. Scope: " + state.consent.scope + ". Granted on " + state.consent.grantedOn + ". The patient can revoke it any time from Access & audit, and every access is audit-logged."
         : "Doctor access is revoked. The doctor account cannot see the record until the patient grants access again from Access & audit.";
     }
     if (/(peak|above 200|over 200|spike)/.test(q)) {
       var peaks = state.meals.filter(function (m) { return m.glucoseAfter > 200; });
-      if (!peaks.length) return "No logged meal has peaked above 200 mg/dL. Logged peaks: " +
+      (peaks.length ? peaks : state.meals.filter(function (m) { return m.glucoseAfter; })).forEach(function (m) { citeMeal(collector, m); });
+      if (!peaks.length) return "No record found of a logged meal peaking above 200 mg/dL. Logged peaks: " +
         state.meals.filter(function (m) { return m.glucoseAfter; }).map(function (m) { return m.name + " " + m.glucoseAfter + " mg/dL (" + m.date + ")"; }).join("; ") + ".";
       return peaks.length + " meal(s) peaked above the 200 mg/dL target: " +
         peaks.map(function (m) { return m.name + " — " + m.glucoseAfter + " mg/dL on " + m.date; }).join("; ") +
@@ -125,7 +172,8 @@
     }
     if (/(macro|protein|carb|calorie|recommend)/.test(q)) {
       var withMacros = state.meals.filter(function (m) { return m.macros; });
-      if (!withMacros.length) return "No meal has macro estimates yet. Add a meal photo in the Meals tab and tap Identify — the in-browser agent recognises the food and autofills approximate carbs/protein and a recommendation.";
+      withMacros.forEach(function (m) { citeMeal(collector, m); });
+      if (!withMacros.length) return "No record found for a meal with macro estimates yet. Add a meal photo in the Meals tab and tap Identify — the in-browser agent recognises the food and autofills approximate carbs/protein and a recommendation.";
       return "Meal macros & recommendations (estimates, editable before saving):\n" + withMacros.map(function (m) {
         return "• " + m.date + " — " + m.name + (m.photo ? " 📷" : "") + (m.identified ? " (identified from photo: " + m.identified.label + ", " + Math.round(m.identified.score * 100) + "% confidence)" : "") + ": ~" + m.macros.carbs + " g carbs, ~" + m.macros.protein +
           " g protein, ~" + m.macros.calories + " kcal" +
@@ -133,7 +181,8 @@
       }).join("\n");
     }
     if (/(meal|\bate\b|food|lunch|dinner|breakfast|snack|photo)/.test(q)) {
-      if (!state.meals.length) return "No meals are logged yet. Add one in the Meals tab — with a photo if you like — and I can report it back with macros, recommendation and glucose peak.";
+      state.meals.forEach(function (m) { citeMeal(collector, m); });
+      if (!state.meals.length) return "No record found for logged meals yet. Add one in the Meals tab — with a photo if you like — and I can report it back with macros, recommendation and glucose peak.";
       return "Meals logged (" + state.meals.length + "):\n" + state.meals.map(function (m) {
         return "• " + m.date + " — " + m.name + (m.photo ? " 📷 photo" : "") + " (carbs: " + m.carbs +
           (m.macros ? ", ~" + m.macros.carbs + " g carbs / ~" + m.macros.protein + " g protein" : "") + ")" +
@@ -142,37 +191,57 @@
       }).join("\n");
     }
     if (/(prescription|medicine|medication)/.test(q)) {
-      if (!state.prescriptions.length) return "No prescriptions are on file yet.";
+      state.prescriptions.forEach(function (rx) { cite(collector, { type: "Prescription", date: rx.date, label: rx.doctor, value: rx.items.join("; "), source: rx.note || "prescription record" }); });
+      if (!state.prescriptions.length) return "No record found for prescriptions on file yet.";
       return "Prescriptions on file:\n" + state.prescriptions.map(function (rx) {
         return "• " + rx.date + " · " + rx.doctor + ": " + rx.items.join("; ") + ". Note: " + rx.note;
       }).join("\n") + "\nI only report what is recorded — I never advise changing medication.";
     }
     if (/(document|report|file|upload)/.test(q)) {
+      state.documents.forEach(function (d) { cite(collector, { type: "Document", date: d.date, label: d.name, value: d.kind, source: d.verified ? "verified upload" : "pending verification" }); });
+      if (!state.documents.length) return "No record found for documents on file yet.";
       return "Documents on file (" + state.documents.length + "):\n" + state.documents.map(function (d) {
         return "• " + d.name + " — " + d.kind + ", " + d.date + ", " + (d.verified ? "verified" : "pending verification");
       }).join("\n");
     }
     if (/(record|history|visit)/.test(q)) {
+      state.records.forEach(function (r) { cite(collector, { type: r.type, date: r.date, label: r.title, value: r.detail, source: "record history" }); });
+      if (!state.records.length) return "No record found in your record history yet.";
       return "Record history:\n" + state.records.map(function (r) {
         return "• " + r.date + " · " + r.type + " — " + r.title + ": " + r.detail;
       }).join("\n");
     }
-    if (/(hba1c|a1c)/.test(q)) return describeParam(param(state, "hba1c"));
-    if (/(ldl|cholesterol|lipid)/.test(q)) return describeParam(param(state, "ldl"));
-    if (/(blood pressure|bp|systolic)/.test(q)) return describeParam(param(state, "bp"));
-    if (/(glucose|sugar)/.test(q)) return describeParam(param(state, "glucose"));
+    if (/(hba1c|a1c)/.test(q)) return describeParam(state, param(state, "hba1c"), collector);
+    if (/(ldl|cholesterol|lipid)/.test(q)) return describeParam(state, param(state, "ldl"), collector);
+    if (/(blood pressure|bp|systolic)/.test(q)) return describeParam(state, param(state, "bp"), collector);
+    if (/(glucose|sugar)/.test(q)) return describeParam(state, param(state, "glucose"), collector);
     if (/(trend|improving|getting better|getting worse|direction)/.test(q)) {
-      return state.parameters.filter(function (p) { return p.points.length >= 2; }).map(describeParam).join("\n") ||
-        "No parameter has two or more readings yet, so no trend direction can be reported.";
+      return state.parameters.filter(function (p) { return p.points.length >= 2; })
+        .map(function (p) { return describeParam(state, p, collector); }).join("\n") ||
+        "No record found with two or more readings for any parameter yet, so no trend direction can be reported.";
     }
     if (/(target|goal)/.test(q)) {
+      state.meals.filter(function (m) { return m.glucoseAfter; }).forEach(function (m) { citeMeal(collector, m); });
       return "Recorded target: keep post-meal glucose peaks below 200 mg/dL. " +
         state.meals.filter(function (m) { return m.glucoseAfter > 200; }).length +
         " of " + state.meals.filter(function (m) { return m.glucoseAfter; }).length + " logged meal peak(s) were above 200.";
     }
     if (/(thank|great|cool)/.test(q)) return "You're welcome! Ask me anything about the data in the app.";
 
-    return "I answer from the data in Digi Medic, and I don't have a grounded answer for that yet. Try: “What is my latest HbA1c?”, “Any peaks above 200?”, “When is my next test?”, or “Give me a summary.” " + DISCLAIMER;
+    return "No record found that answers that in Digi Medic, and I don't invent answers. Try: Try: “What is my latest HbA1c?”, “Any peaks above 200?”, “When is my next test?”, or “Give me a summary.” " + DISCLAIMER;
+  }
+
+  /* Structured answer for the chat UI: text + exact source citations.
+     answer() keeps the plain-string contract (text + Sources block). */
+  function answerWithCitations(state, role, question) {
+    var citations = [];
+    var text = answerInternal(state, role, question, citations);
+    citations.forEach(function (c, i) { c.n = i + 1; delete c.key; });
+    return { text: text, citations: citations };
+  }
+  function answer(state, role, question) {
+    var r = answerWithCitations(state, role, question);
+    return r.text + formatCitations(r.citations);
   }
 
   function suggestions(role, state) {
@@ -182,7 +251,7 @@
     return base;
   }
 
-  var api = { answer: answer, gate: gate, summary: summary, suggestions: suggestions, DISCLAIMER: DISCLAIMER };
+  var api = { answer: answer, answerWithCitations: answerWithCitations, formatCitations: formatCitations, gate: gate, summary: summary, suggestions: suggestions, DISCLAIMER: DISCLAIMER };
   global.DigiMedicAgent = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
 })(typeof window !== "undefined" ? window : globalThis);

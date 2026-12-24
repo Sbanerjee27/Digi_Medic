@@ -672,4 +672,53 @@ check("legacy points/records without ids get stable ids for delete/edit", () => 
   assert.strictEqual(Data.deleteReading(ws, "glucose", ptId, "patient").ok, true);
 });
 
+/* --- citations + approval-before-write (24 Dec 2026) --- */
+check("chatbot cites exact source records (type, date, value, source line)", () => {
+  const ws = Data.seed();
+  const r = Agent.answerWithCitations(ws, "patient", "Latest HbA1c?");
+  assert.ok(r.citations.length >= 2);
+  const latest = r.citations[0];
+  assert.strictEqual(latest.type, "Reading");
+  assert.strictEqual(latest.date, "2026-12-03");
+  assert.ok(latest.value.includes("7.6"));
+  assert.ok(latest.source.includes("HbA1c 7.6"), latest.source);
+  assert.ok(latest.source.includes("hba1c-report-dec.pdf"), latest.source);
+  const text = Agent.answer(ws, "patient", "Latest HbA1c?");
+  assert.ok(text.includes("Sources:") && text.includes("[1] Reading"));
+});
+check("no matching record: says No record found, invents nothing, no citations", () => {
+  const ws = Data.emptyState("N", 30);
+  const r = Agent.answerWithCitations(ws, "patient", "Latest HbA1c?");
+  assert.ok(r.text.startsWith("No record found"));
+  assert.strictEqual(r.citations.length, 0);
+  assert.ok(!/\d+(\.\d+)?\s*%/.test(r.text.replace("Reference band: 4–6.5 %", "")));
+  assert.ok(Agent.answer(ws, "patient", "What meals are logged?").includes("No record found"));
+  assert.ok(Agent.answer(ws, "patient", "When is my next test?").includes("No record found"));
+});
+check("meal/peak answers cite the meal records used", () => {
+  const ws = Data.seed();
+  const r = Agent.answerWithCitations(ws, "patient", "Any peaks above 200?");
+  assert.strictEqual(r.citations.length, 1);
+  assert.strictEqual(r.citations[0].type, "Meal");
+  assert.ok(r.citations[0].value.includes("231"));
+});
+check("proposal gate: proposed/rejected cannot write, approved (edited) can", () => {
+  const pr = Data.makeProposal("extracted-readings", [{ value: 7.6 }], "report.pdf");
+  assert.strictEqual(pr.status, "proposed");
+  assert.strictEqual(Data.proposalCanWrite(pr), false);
+  assert.strictEqual(Data.approveProposal(pr, [{ value: 7.4 }]).ok, true); // patient edit
+  assert.strictEqual(Data.proposalCanWrite(pr), true);
+  assert.strictEqual(pr.payload[0].value, 7.4);
+  assert.strictEqual(Data.approveProposal(pr).ok, false); // no double-approve
+  const meal = Data.makeProposal("meal-entry", { name: "x" }, "photo.jpg");
+  assert.strictEqual(Data.rejectProposal(meal).ok, true);
+  assert.strictEqual(Data.proposalCanWrite(meal), false);
+  assert.strictEqual(Data.approveProposal(meal).ok, false); // rejected stays rejected
+});
+check("dashboard summary carries source citations", () => {
+  const lines = Data.agentSummary(Data.seed()).join(" ");
+  assert.ok(lines.includes("[source:"), lines);
+  assert.ok(lines.includes("meal log"));
+});
+
 console.log("\n" + passed + " tests passed");

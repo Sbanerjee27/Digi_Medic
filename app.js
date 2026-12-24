@@ -85,7 +85,7 @@
   /* Add user-verified extracted values to trends, creating the parameter
      card first if this is a parameter we have never seen. Values come only
      from the document (or explicit manual entry) — never invented. */
-  function addVerifiedValues(values, sourceDocId) {
+  function addVerifiedValues(values, sourceDocId, sourceDocName) {
     values.forEach(e => {
       let param = state.parameters.find(x => x.id === e.parameterId);
       if (!param) {
@@ -97,13 +97,16 @@
       const point = { id: "pt" + Date.now() + "-" + Math.floor(Math.random() * 1e6),
         date: e.date || today(), value: e.value };
       if (sourceDocId) point.sourceDocId = sourceDocId; // so deleting the file can remove its readings
+      if (e.snippet) point.sourceLine = e.snippet; // exact line, cited by the chatbot
+      if (sourceDocName) point.sourceDocName = sourceDocName;
       param.points.push(point);
       param.points.sort((a, b) => a.date < b.date ? -1 : 1);
     });
   }
   function verifyFieldsHtml(extracted, prefix) {
     return extracted.map((e, i) => `
-    <div class="verify-item">
+    <div class="verify-item proposal-item" id="${prefix}-item-${i}">
+      <div class="proposal-state"><span class="pill info">⏳ Proposed — not in your records yet</span></div>
       <div class="verify-head"><strong>${esc(e.label)}</strong>
         <span class="verify-value">${esc(e.value)} <span>${esc(e.unit)}</span></span></div>
       ${e.warning ? `<div class="banner warn-banner" role="alert">⚠️ ${esc(e.warning)}</div>` : ""}
@@ -114,13 +117,18 @@
       <input type="number" step="any" id="${prefix}-verify-${i}" value="${e.value}">
       <label>Reading date</label>
       <input type="date" id="${prefix}-date-${i}" value="${esc(e.date || today())}" max="${today()}">
+      <label class="confirm-check"><input type="checkbox" id="${prefix}-include-${i}" checked>
+        ✅ Approve this reading (uncheck to reject it — rejected readings are never added)</label>
     </div>`).join("");
   }
   /* Explicit check-before-confirm + copyable debug (what the agent read).
      Debug is copied by the user and shared by them — never uploaded. */
   function verifyConfirmHtml(prefix, debugText) {
-    return `<label class="confirm-check"><input type="checkbox" id="${prefix}-checked">
-      I checked these values against my report</label>
+    return `<div class="notice proposal-banner">⏳ <strong>Proposal awaiting your approval.</strong>
+      Nothing above is in your records or trends yet. Edit any value, uncheck to reject a reading,
+      then approve below — or discard to reject the whole proposal.</div>
+      <label class="confirm-check"><input type="checkbox" id="${prefix}-checked">
+      I checked these values against my report and approve the checked readings</label>
       ${debugText ? `<button type="button" class="btn secondary" id="${prefix}-copy-debug" style="margin-top:8px">📋 Copy extraction debug</button>
       <p class="muted small">If a value looks wrong, copy this and send it to Buddy — it shows the exact lines the agent read. It contains report text, so share only with someone you trust.</p>` : ""}
       ${debugCopied ? `<p class="muted small" role="status">${esc(debugCopied)}</p>` : ""}`;
@@ -178,13 +186,24 @@
     try { document.execCommand("copy"); } catch (e) {}
     document.body.removeChild(ta); done();
   }
-  function readVerifyFields(extracted, prefix) {
-    return extracted.map((e, i) => {
+  /* Approval-before-write: each proposed reading is approved (checked,
+     optionally edited) or rejected (unchecked) by the patient. Only
+     approved readings are returned for writing. */
+  function readVerifyDecisions(extracted, prefix) {
+    const approved = [], rejected = [];
+    extracted.forEach((e, i) => {
+      const inc = document.getElementById(prefix + "-include-" + i);
       const vEl = document.getElementById(prefix + "-verify-" + i);
       const dEl = document.getElementById(prefix + "-date-" + i);
       const v = vEl ? parseFloat(vEl.value) : e.value;
-      return { ...e, value: v, date: (dEl && dEl.value) || e.date || today() };
-    }).filter(e => !isNaN(e.value));
+      const item = { ...e, value: v, date: (dEl && dEl.value) || e.date || today() };
+      if (inc && !inc.checked) rejected.push(item);
+      else if (!isNaN(item.value)) approved.push(item);
+    });
+    return { approved, rejected };
+  }
+  function readVerifyFields(extracted, prefix) {
+    return readVerifyDecisions(extracted, prefix).approved;
   }
   function manualValuesHtml(prefix) {
     return `<div class="notice" style="margin-top:10px">
@@ -517,9 +536,12 @@
       }
       // Patient: their own fresh workspace, then only verified values enter it.
       openWorkspace(identity.email, { name: Profile.fullName(profile), age: result.age });
-      const verified = onboarding ? readVerifyFields(onboarding.extracted || [], "ob") : manual;
+      const obDecisions = onboarding ? readVerifyDecisions(onboarding.extracted || [], "ob") : { approved: manual, rejected: [] };
+      const obProposal = D.makeProposal("extracted-readings", onboarding ? onboarding.extracted : manual, onboarding ? input.fileName : "manual entry");
+      D.approveProposal(obProposal, obDecisions.approved);
+      const verified = D.proposalCanWrite(obProposal) ? obProposal.payload : [];
       const onboardingDocId = onboarding ? "doc" + Date.now() : null;
-      addVerifiedValues(verified, onboardingDocId);
+      addVerifiedValues(verified, onboardingDocId, onboarding ? input.fileName : null);
       if (onboarding) {
         state.documents.unshift({ id: onboardingDocId, date: onboarding.reportDate || today(), kind: input.fileKind, name: input.fileName, storageKey: "test/onboarding/" + input.fileName, verified: true });
         state.records.unshift({ id: "rec" + Date.now(), docId: onboardingDocId, date: onboarding.reportDate || today(), type: input.fileKind, title: "Onboarding upload (verified)", detail: input.fileName + (verified.length ? " — " + verified.map(e => e.label + " " + e.value + " " + e.unit).join(", ") : "") });
@@ -611,12 +633,12 @@
   function patientReports() {
     let verify = "";
     if (pendingUpload) {
-      verify = `<div class="card"><h2>Verify values read from your file</h2>
-        <p class="muted">From <strong>${esc(pendingUpload.fileName)}</strong>${pendingUpload.reportDate ? " · report date " + esc(pendingUpload.reportDate) : ""}. Only values actually found in the document are shown, with the line each came from. Nothing enters your trends until you confirm.</p>
+      verify = `<div class="card proposal-card"><h2>⏳ Proposal: values read from your file</h2>
+        <p class="muted">From <strong>${esc(pendingUpload.fileName)}</strong>${pendingUpload.reportDate ? " · report date " + esc(pendingUpload.reportDate) : ""}. Only values actually found in the document are shown, with the line each came from. Nothing enters your records or trends until you approve it below.</p>
         ${pendingUpload.extracted.length ? verifyFieldsHtml(pendingUpload.extracted, "up") + secondReaderHtml("up", pendingUpload.rawText) + verifyConfirmHtml("up", pendingUpload.debugText)
           : "<p class=\"muted\">Prescription details found; no lab values to add to trends.</p>"}
-        <div class="row"><button class="btn" id="confirm-upload" ${pendingUpload.extracted.length ? "disabled" : ""}>Confirm &amp; add to trends</button>
-        <button class="btn secondary" id="cancel-upload">Discard</button></div></div>`;
+        <div class="row"><button class="btn" id="confirm-upload" ${pendingUpload.extracted.length ? "disabled" : ""}>✅ Approve &amp; add approved readings</button>
+        <button class="btn secondary" id="cancel-upload">❌ Reject proposal</button></div></div>`;
     }
     return `${verify}
     <div class="card"><h2>Upload test report / prescription</h2>
@@ -630,7 +652,7 @@
       <select id="upload-kind"><option>Test report</option><option>Prescription</option></select>
       <input type="file" id="upload" accept=".pdf,image/*,.txt">
       <button type="button" class="btn secondary" id="manual-toggle">${manualEntry ? "Hide manual entry" : "Enter values manually"}</button>
-      ${manualEntry ? manualValuesHtml("up") + `<button class="btn" id="manual-add" style="margin-top:10px">Add manual values to trends</button>` : ""}
+      ${manualEntry ? manualValuesHtml("up") + `<button class="btn" id="manual-add" style="margin-top:10px">✅ Approve &amp; add manual values</button>` : ""}
       <p class="muted small">In production the file goes to encrypted object storage and extracted values to Postgres — here it stays in your browser.</p></div>
     <div class="card"><h2>Test reports &amp; documents</h2>
       <ul class="list">${state.documents.map(d => { const linked = D.readingsFromDocument(state, d.id); return `<li><strong>${esc(d.name)}</strong> <span class="pill ${d.verified ? "stable" : "attention"}">${d.verified ? "Verified" : "Pending"}</span><br><span class="muted">${esc(d.date)} · ${esc(d.kind)}${linked.length ? " · " + linked.length + " reading(s) extracted from this file" : ""}</span>
@@ -692,7 +714,8 @@
         <div class="food-chips compact" style="margin-top:6px">${mealVision.predictions.slice(0, 4).map(p => `<span class="food-chip ${mealItems[p.id] ? "selected" : ""}"><button type="button" data-prediction="${p.id}">${esc(MealAgent.FOODS.find(f => f.id === p.id).label.split(" (")[0])} · ${Math.round(p.score * 100)}%</button></span>`).join("")}</div>
       </div>` : ""}
       ${a && a.needsConfirmation ? `<div class="notice" style="margin-top:10px">${esc(a.message)}</div>` : ""}
-      ${a && !a.needsConfirmation ? `<div class="notice" style="margin-top:10px">
+      ${a && !a.needsConfirmation ? `<div class="notice proposal-banner" style="margin-top:10px">
+        <span class="pill info">⏳ Proposed meal entry — not logged yet</span><br>
         <strong>Agent estimate</strong> <span class="pill info">confidence: ${esc(a.confidence)}</span><br>
         <span class="muted small">${esc(a.estimateNote)}</span>
         <label>Carbs (g)</label><input type="number" id="meal-carbs-g" value="${a.macros.carbs}">
@@ -702,6 +725,8 @@
         <label>Fibre (g)</label><input type="number" id="meal-fibre" value="${a.macros.fibre}">
         <label>Recommendation ${a.ideal ? "✅" : "⚠️"}</label>
         <textarea id="meal-recommendation" rows="3">${esc(a.recommendation)}</textarea>
+        <p class="muted small">Edit anything above, then approve to log it — or reject the proposal and correct the items manually. Nothing is saved until you approve.</p>
+        <button type="button" class="btn secondary" id="reject-meal-proposal">❌ Reject this proposal</button>
       </div>` : ""}
       <button type="button" class="btn secondary manual-toggle" id="meal-manual-toggle" aria-expanded="${manualOpen ? "true" : "false"}" aria-controls="manual-picker">
         <span>✏️ Correct manually${selected.length ? ` (${selected.length} selected)` : ""}</span>
@@ -717,7 +742,7 @@
         ${["Light", "Moderate", "Heavy"].map(l => `<option ${a && !a.needsConfirmation && a.carbLevel === l ? "selected" : ""}>${l}</option>`).join("")}
       </select>
       <label>Glucose peak after (mg/dL, optional)</label><input id="meal-glucose" type="number" placeholder="e.g. 172">
-      <button class="btn" id="add-meal">Add meal</button></div>
+      <button class="btn" id="add-meal">${a && !a.needsConfirmation ? "✅ Approve &amp; log meal" : "Add meal"}</button></div>
     <div class="card"><h2>Recent meals</h2>
       <ul class="list">${state.meals.map(m => `<li>
         ${m.photo ? `<img class="meal-thumb" src="${m.photo}" alt="Meal photo">` : ""}
@@ -874,16 +899,23 @@
     };
     const confirm = document.getElementById("confirm-upload");
     if (confirm) confirm.onclick = () => {
-      const verified = readVerifyFields(pendingUpload.extracted, "up");
+      const decisions = readVerifyDecisions(pendingUpload.extracted, "up");
+      const proposal = D.makeProposal("extracted-readings", pendingUpload.extracted, pendingUpload.fileName);
+      D.approveProposal(proposal, decisions.approved); // edited payload = what patient approved
+      if (!D.proposalCanWrite(proposal)) return;
+      const verified = proposal.payload;
       const uploadDocId = "doc" + Date.now();
-      addVerifiedValues(verified, uploadDocId);
+      addVerifiedValues(verified, uploadDocId, pendingUpload.fileName);
       state.documents.unshift({ id: uploadDocId, date: pendingUpload.reportDate || today(), kind: pendingUpload.kind, name: pendingUpload.fileName, storageKey: "test/" + pendingUpload.fileName, verified: true });
       state.records.unshift({ id: "rec" + Date.now(), docId: uploadDocId, date: pendingUpload.reportDate || today(), type: pendingUpload.kind === "Prescription" ? "Prescription" : "Lab report", title: "Uploaded " + pendingUpload.kind.toLowerCase() + " (verified)", detail: verified.length ? verified.map(e => e.label + " " + e.value + " " + e.unit).join(", ") : pendingUpload.fileName });
-      audit("Patient", "Uploaded & verified " + pendingUpload.kind.toLowerCase() + ": " + pendingUpload.fileName);
+      audit("Patient", "Approved proposed " + pendingUpload.kind.toLowerCase() + " readings from " + pendingUpload.fileName + " (" + verified.length + " approved" + (decisions.rejected.length ? ", " + decisions.rejected.length + " rejected" : "") + ")");
       pendingUpload = null; uploadError = ""; saveCurrent(); tab = "dashboard"; render();
     };
     const cancel = document.getElementById("cancel-upload");
-    if (cancel) cancel.onclick = () => { pendingUpload = null; pendingDelete = null; editingReading = null; render(); };
+    if (cancel) cancel.onclick = () => {
+      if (pendingUpload) { const pr = D.makeProposal("extracted-readings", pendingUpload.extracted, pendingUpload.fileName); D.rejectProposal(pr);
+        audit("Patient", "Rejected proposed readings from " + pendingUpload.fileName + " — nothing added"); saveCurrent(); }
+      pendingUpload = null; pendingDelete = null; editingReading = null; render(); };
     const manualToggle = document.getElementById("manual-toggle");
     if (manualToggle) manualToggle.onclick = () => { manualEntry = !manualEntry; render(); };
     const manualAdd = document.getElementById("manual-add");
@@ -1003,6 +1035,13 @@
       });
       render();
     });
+    const rejectMeal = document.getElementById("reject-meal-proposal");
+    if (rejectMeal) rejectMeal.onclick = () => {
+      const pr = D.makeProposal("meal-entry", mealAssessment, mealPhoto ? mealPhoto.fileName : "meal photo");
+      D.rejectProposal(pr);
+      audit("Patient", "Rejected proposed meal entry — nothing logged"); saveCurrent();
+      mealAssessment = null; mealVision = null; mealItems = {}; manualOpen = true; render();
+    };
     const addMeal = document.getElementById("add-meal");
     if (addMeal) addMeal.onclick = () => {
       const name = document.getElementById("meal-name").value.trim();
@@ -1015,6 +1054,11 @@
         fat: num("meal-fat") || 0, fibre: num("meal-fibre") || 0
       } : null;
       const recEl = document.getElementById("meal-recommendation");
+      if (mealAssessment && !mealAssessment.needsConfirmation) {
+        const pr = D.makeProposal("meal-entry", mealAssessment, mealPhoto ? mealPhoto.fileName : "meal photo");
+        D.approveProposal(pr); // explicit Approve & log click, with edits read from fields below
+        if (!D.proposalCanWrite(pr)) return;
+      }
       state.meals.unshift({
         id: "m" + Date.now(), date: today(), name,
         carbs: document.getElementById("meal-carbs").value,
@@ -1025,7 +1069,7 @@
         identified: mealAssessment && mealAssessment.identified ? mealAssessment.identified : null,
         recommendation: recEl ? recEl.value.trim() : ""
       });
-      audit("Patient", mealPhoto ? "Logged meal with photo (agent-assessed)" : "Logged meal");
+      audit("Patient", mealAssessment ? "Approved proposed meal entry and logged it" : "Logged meal");
       mealPhoto = null; mealItems = {}; mealAssessment = null; mealVision = null; manualOpen = false; mealSearch = "";
       saveCurrent(); render();
     };
@@ -1131,7 +1175,7 @@
     if (!root) { root = document.createElement("div"); root.id = "chat-root"; document.body.appendChild(root); }
     if (!role || !state || needsOnboarding()) { root.innerHTML = ""; return; }
     if (!chatMessages.length) {
-      chatMessages.push({ from: "agent", text: "Hi, I'm the Digi Medic test agent. I read the data in this app and answer from it, citing values and dates. Ask me about glucose, HbA1c, meals, peaks, or the next test." });
+      chatMessages.push({ from: "agent", text: "Hi, I'm the Digi Medic test agent. I read the data in this app and answer from it, with a Sources list citing the exact records I used. If no record matches, I say so — I never invent values. Ask me about glucose, HbA1c, meals, peaks, or the next test." });
     }
     const chips = Agent.suggestions(role, state);
     root.innerHTML = `
@@ -1140,7 +1184,7 @@
         <div class="chat-head"><div><strong>🤖 Digi Medic agent</strong><div class="small">Reads your app data · test agent, seed data</div></div>
           <button class="chat-close" id="chat-close" aria-label="Close chat">✕</button></div>
         <div class="chat-msgs" id="chat-msgs">
-          ${chatMessages.map(m => `<div class="chat-msg ${m.from}">${esc(m.text).replace(/\n/g, "<br>")}</div>`).join("")}
+          ${chatMessages.map(m => `<div class="chat-msg ${m.from}">${esc(m.text).replace(/\n/g, "<br>")}${m.citations && m.citations.length ? `<div class="chat-sources"><strong>Sources</strong><ol>${m.citations.map(c => `<li>${esc(c.type)}${c.date ? " · " + esc(c.date) : ""}${c.label ? " · " + esc(c.label) : ""}${c.value ? " · " + esc(c.value) : ""}${c.source ? `<br><span class="chat-source-line">${esc(c.source)}</span>` : ""}</li>`).join("")}</ol></div>` : ""}</div>`).join("")}
         </div>
         <div class="chat-chips">${chips.map(c => `<button class="chip" data-q="${esc(c)}">${esc(c)}</button>`).join("")}</div>
         <form class="chat-form" id="chat-form">
@@ -1159,7 +1203,8 @@
     const ask = q => {
       if (!q.trim()) return;
       chatMessages.push({ from: "user", text: q.trim() });
-      chatMessages.push({ from: "agent", text: Agent.answer(state, role, q) });
+      const reply = Agent.answerWithCitations ? Agent.answerWithCitations(state, role, q) : { text: Agent.answer(state, role, q), citations: [] };
+      chatMessages.push({ from: "agent", text: reply.text, citations: reply.citations });
       renderChat();
       const i = document.getElementById("chat-input"); if (i) i.focus();
     };

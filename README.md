@@ -141,10 +141,16 @@ Or just open `index.html` in a browser.
 6. **🤖 Agent chatbot (bottom-right, every view)** — tap the floating button
    and ask about the app's data: “Latest HbA1c?”, “Any peaks above 200?”,
    “When is my next test?”, “Give me a summary.” Answers are grounded in
-   current state (including meals/uploads you add), cite values + dates, and
-   admit missing data (try “LDL?”). As Doctor with consent revoked, the agent
+   current state (including meals/uploads you add) and show a visible
+   **Sources** list citing the exact records used (type, date, value and
+   source line/document where available). With no matching record it says
+   “No record found” and invents nothing (try “LDL?”). As Doctor with consent revoked, the agent
    refuses patient-data answers. It never diagnoses or advises doses.
-7. **Access & audit + doctor multi-patient list** — new patients start with
+7. **Approval before write** — anything an agent proposes (extracted
+   readings, a meal-photo entry) is shown as a ⏳ proposal outside your
+   records. Edit it, approve/reject each reading, then approve to write;
+   rejecting writes nothing. Audit log records approvals/rejections.
+8. **Access & audit + doctor multi-patient list** — new patients start with
    doctor access **off**; grant it under Access & audit and a doctor account
    can open your record, revoke and it blocks immediately. The doctor's
    patient list shows everyone who registered as a patient **on this

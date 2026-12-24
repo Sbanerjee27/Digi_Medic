@@ -143,3 +143,14 @@ button:disabled{opacity:.45}
 .modal-actions{justify-content:flex-end;margin-top:16px}
 .modal-actions .btn{flex:1 1 140px}
 @media(min-width:701px){.modal-backdrop{align-items:center}}
+
+/* --- Citations + approval-before-write proposals (24 Dec 2026) --- */
+.proposal-card{border-color:#bcd8d1}
+.proposal-banner{border-left-color:var(--amber);background:var(--amber-bg);margin:10px 0}
+.proposal-state{margin-bottom:8px}
+.proposal-item .confirm-check{margin-top:10px}
+.chat-sources{margin-top:10px;padding-top:8px;border-top:1px solid var(--line);font-size:12.5px}
+.chat-sources ol{margin:4px 0 0;padding-left:18px}
+.chat-sources li{margin:3px 0;word-break:break-word}
+.chat-source-line{color:var(--muted)}
+@media(max-width:700px){.chat-sources{font-size:12px}}

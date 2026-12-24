@@ -121,3 +121,19 @@ All test data is fictional/anonymised — no personal medical data.
    Access & audit; doctor sees no delete/edit buttons.
 8. **Wrong-file upload on phone:** upload a non-medical PDF/photo →
    "The file uploaded doesn't have medical details…" and nothing added.
+
+
+## Addendum — 24 Dec 2026: citations + approval-before-write
+
+- Chatbot answers now carry a visible Sources list (record type, date,
+  value, exact source line/document where available); no matching record
+  → "No record found", no invented values, no citations.
+- Extracted readings and meal-photo entries are explicit ⏳ proposals:
+  per-reading approve (uncheck = reject) + edit, overall approve/reject;
+  meal proposal approve/reject. Rejected proposals write nothing;
+  approvals/rejections are audit-logged. Reading source lines persist
+  on the point so later chat answers can cite them.
+- Automated: `node tests.js` 56 passed (5 new), `node e2e-tests.js`
+  23 scenarios passed (1 new). Local HTTP smoke: index 200.
+- Manual/device (not faked): iPhone retest of chat Sources list,
+  proposal approve/reject on upload + meal flows, layout above tab bar.
