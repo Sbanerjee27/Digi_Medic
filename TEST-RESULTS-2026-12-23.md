@@ -156,3 +156,21 @@ All test data is fictional/anonymised — no personal medical data.
   20/20 random vectors identical; local HTTP index/head 200.
 - Manual/device (not faked): iPhone photo identification accuracy on
   home food, Not-sure flow, layout above bottom tab bar.
+
+## Addendum — 24 Dec 2026: model accuracy vs confidence log
+
+- `model-log.js` logs every meal identification on-device only
+  (per-user localStorage; file name/predictions/final dish, no photo
+  bytes). Panel under the confidence result in Meals: scored n,
+  top-1/top-3 accuracy, mean confidence, calibration gap, accuracy
+  by confidence bucket (below 50%, 50–60 … 90–100%) with count +
+  mean confidence + gap, per-dish accuracy, top confusions, recent
+  entries, JSON/CSV export, confirm-to-clear.
+- Ground truth = dish patient approves/corrects (incl. reject-then-
+  manually-correct finalizing the same entry as corrected). Pending/
+  rejected/failed counted, never scored; empty log shows honest
+  empty state, accuracy null not 0. No seed entries.
+- Automated: `node tests.js` 60 passed (2 new), `node e2e-tests.js`
+  25 scenarios passed (1 new). Version v2026.12.24-4.
+- Manual/device (not faked): iPhone panel layout above tab bar,
+  export download, generating entries with the sample-photo pack.

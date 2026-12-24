@@ -9,6 +9,7 @@ const ExtractQa = require("./extract-qa.js");
 const FoodVision = require("./food-vision.js");
 const Auth = require("./auth.js");
 const Data = require("./data.js");
+const ModelLog = require("./model-log.js");
 
 let passed = 0;
 function check(name, fn) { fn(); passed++; console.log("✓", name); }
@@ -752,6 +753,63 @@ check("merge: confident head autofills, low confidence below 0.50, zero-shot-onl
   assert.strictEqual(rice[0].id, "rice");
   assert.ok(rice[0].score >= 0.5);
   assert.strictEqual(FoodVision.REJECT_THRESHOLD, 0.5);
+});
+
+check("model log: empty log is honest (null accuracy, no fake data)", () => {
+  const s = ModelLog.summarize([]);
+  assert.strictEqual(s.total, 0); assert.strictEqual(s.scored, 0);
+  assert.strictEqual(s.top1Accuracy, null); assert.strictEqual(s.top3Accuracy, null);
+  assert.strictEqual(s.calibrationGap, null);
+  assert.ok(s.buckets.every(b => b.count === 0 && b.accuracy === null));
+  assert.strictEqual(s.buckets.length, 6); // below-50 + 50-60..90-100
+});
+check("model log: approve/correct/reject/pending scoring + buckets + calibration", () => {
+  const storage = memStorage();
+  const email = "Suro@Example.com";
+  const pred = (id, score, head, zero) => ({ id, score, headScore: head, zeroScore: zero, source: "indian-head+clip" });
+  // 1: confident correct roti (90-100 bucket)
+  const e1 = ModelLog.addEntry(email, ModelLog.makeEntry(
+    [pred("roti", 0.94, 0.97, 0.8), pred("paratha", 0.04, 0.02, 0.1)], { fileName: "01-roti.jpg" }), storage);
+  assert.strictEqual(e1.unsure, false); assert.strictEqual(e1.status, "pending");
+  ModelLog.finalizeEntry(email, e1.id, ["roti"], storage);
+  // 2: confident wrong: predicted roti 82%, actually paratha (in top-3)
+  const e2 = ModelLog.addEntry(email, ModelLog.makeEntry(
+    [pred("roti", 0.82, 0.9, 0.5), pred("paratha", 0.12, 0.08, 0.3)], { fileName: "02.jpg" }), storage);
+  const f2 = ModelLog.finalizeEntry(email, e2.id, ["paratha"], storage);
+  assert.strictEqual(f2.status, "corrected");
+  assert.strictEqual(f2.correctTop1, false); assert.strictEqual(f2.correctTop3, true);
+  // 3: unsure 40% idli, corrected to idli via top-3 tap (below-50 bucket, correct)
+  const e3 = ModelLog.addEntry(email, ModelLog.makeEntry(
+    [pred("dosa", 0.4, 0.45, 0.2), pred("idli", 0.35, 0.4, 0.15)], { fileName: "03-idli.jpg" }), storage);
+  assert.strictEqual(e3.unsure, true);
+  ModelLog.finalizeEntry(email, e3.id, ["idli"], storage);
+  // 4: rejected + 5: pending — counted, never scored
+  const e4 = ModelLog.addEntry(email, ModelLog.makeEntry([pred("dal", 0.7, 0.8, 0.3)], {}), storage);
+  ModelLog.rejectEntry(email, e4.id, storage);
+  ModelLog.addEntry(email, ModelLog.makeEntry([pred("sabji", 0.65, 0.7, 0.4)], {}), storage);
+  const entries = ModelLog.loadLog(email.toLowerCase(), storage);
+  assert.strictEqual(entries.length, 5);
+  const s = ModelLog.summarize(entries);
+  assert.strictEqual(s.scored, 3); assert.strictEqual(s.rejected, 1); assert.strictEqual(s.pending, 1);
+  assert.strictEqual(s.top1Correct, 1); assert.strictEqual(s.top3Correct, 3);
+  assert.ok(Math.abs(s.top1Accuracy - 1 / 3) < 1e-9);
+  assert.strictEqual(s.top3Accuracy, 1);
+  const b90100 = s.buckets.find(b => b.id === "90-100");
+  assert.strictEqual(b90100.count, 1); assert.strictEqual(b90100.accuracy, 1);
+  const b8090 = s.buckets.find(b => b.id === "80-90");
+  assert.strictEqual(b8090.count, 1); assert.strictEqual(b8090.accuracy, 0);
+  assert.ok(b8090.calibrationGap < -0.8, "over-confident bucket has negative gap");
+  const blt50 = s.buckets.find(b => b.id === "lt50");
+  assert.strictEqual(blt50.count, 1); assert.strictEqual(blt50.correct, 0);
+  const roti = s.perDish.find(d => d.id === "roti");
+  assert.strictEqual(roti.count, 2); assert.strictEqual(roti.correct, 1); assert.strictEqual(roti.accuracy, 0.5);
+  assert.deepStrictEqual(s.confusions[0], { predictedId: "roti", finalId: "paratha", count: 1 });
+  // CSV export carries parameters; clear empties only this user's log
+  const csv = ModelLog.toCsv(entries);
+  assert.ok(csv.startsWith("at,fileName,status,predictedId,confidence,headScore,zeroScore"));
+  assert.ok(csv.includes("01-roti.jpg") && csv.includes("corrected"));
+  ModelLog.clearLog(email, storage);
+  assert.strictEqual(ModelLog.loadLog(email, storage).length, 0);
 });
 
 console.log("\n" + passed + " tests passed");

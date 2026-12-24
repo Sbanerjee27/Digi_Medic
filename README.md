@@ -132,6 +132,17 @@ Or just open `index.html` in a browser.
    compact chips grouped by category (Staples, Protein, Breakfast, Meals &
    mains, Vegetables/fruit/dairy, Snacks & sweets). It auto-expands only
    when identification fails or is low-confidence.
+   **📊 Model accuracy vs confidence** (panel under the identification
+   result, `model-log.js`): every identification is logged **on this
+   device only** (file name, predicted dish, confidence, top-3,
+   Indian-head vs CLIP zero-shot scores, unsure/rejected/failed flags —
+   no photo bytes, nothing uploaded). Accuracy is measured only against
+   the dish you finally approve/correct: overall top-1/top-3 accuracy,
+   mean confidence, calibration gap (accuracy − confidence), accuracy
+   by confidence bucket (below 50%, 50–60 … 90–100%), per-dish
+   accuracy, top confusions and recent entries, with JSON/CSV export
+   and a confirm-to-clear button. Pending/rejected entries are counted
+   but never scored; a fresh log is honestly empty.
 6. **Delete / edit your records (patient-owned)** — every trend card lists
    its readings with **✏️ Edit** (value + date) and **🗑️ Delete**; uploaded
    test reports/prescriptions (Reports tab), prescription records and
