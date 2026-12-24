@@ -155,7 +155,17 @@ button:disabled{opacity:.45}
 .chat-source-line{color:var(--muted)}
 @media(max-width:700px){.chat-sources{font-size:12px}}
 
-/* Meal photo picker: Take photo vs Choose from Photos/Files (24 Dec 2026) */
-.photo-pick-row{display:flex;gap:10px;flex-wrap:wrap;margin:6px 0}
-.photo-pick{flex:1 1 150px;display:flex;align-items:center;justify-content:center;text-align:center;cursor:pointer}
+/* Meal photo picker: one "Upload photo" button + dropdown with
+   Take photo (camera) / Upload photo (library/files) (24 Dec 2026).
+   Menu floats above the bottom tab bar (z 55) and stays within the card. */
+.photo-upload-wrap{position:relative;margin:6px 0}
+.photo-upload-btn{width:100%;display:flex;align-items:center;justify-content:space-between;gap:10px;text-align:left}
+.photo-upload-menu{position:absolute;top:calc(100% + 6px);left:0;width:min(320px,100%);z-index:58;
+  background:#fff;border:1px solid var(--line);border-radius:14px;padding:6px;
+  box-shadow:0 14px 36px rgba(18,49,43,.22)}
+.photo-upload-menu[hidden]{display:none}
+.photo-upload-option{display:flex;align-items:center;gap:10px;min-height:52px;padding:12px 14px;
+  border-radius:10px;font-size:16px;font-weight:600;color:var(--ink);cursor:pointer}
+.photo-upload-option:active,.photo-upload-option:hover{background:#e8f2ef}
+.photo-upload-option + .photo-upload-option{border-top:1px solid var(--line)}
 .visually-hidden-file{position:absolute;width:1px;height:1px;opacity:0;overflow:hidden}

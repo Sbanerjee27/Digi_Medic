@@ -339,11 +339,25 @@ scenario("Meals", "indian head v2: shipped, merged, below-0.50 no-autofill journ
   for (const marker of ["Not sure — pick one", "below 50%, nothing autofilled",
     "REJECT_THRESHOLD", "predictions.slice(0, 3)", "Indian-food model (28 dishes)"])
     assert.ok(app.includes(marker), marker);
-  // Photo picker must offer library/files, not force camera (iPhone bug 24 Dec)
+  // Photo picker: ONE "Upload photo" button opening a dropdown with
+  // Take photo (camera) / Upload photo (library/files, no capture).
+  // Must not force camera (iPhone bug 24 Dec) nor show two buttons.
   assert.ok(app.includes('id="meal-photo" accept="image/*" class="visually-hidden-file"'),
-    "choose-from-photos input must have no capture attribute");
+    "upload-photo input must have no capture attribute");
   assert.ok(app.includes('id="meal-photo-camera" accept="image/*" capture="environment"'));
-  assert.ok(app.includes("Choose from Photos / Files") && app.includes("Take photo"));
+  assert.ok(app.includes('id="meal-photo-upload-toggle"') && app.includes('aria-haspopup="menu"'));
+  assert.ok(app.includes('id="meal-photo-menu" role="menu"'));
+  assert.ok(app.includes('for="meal-photo-camera">📸 Take photo</label>'));
+  assert.ok(app.includes('for="meal-photo">🖼️ Upload photo</label>'));
+  assert.ok(!app.includes("Choose from Photos / Files"), "old two-button picker must be gone");
+  assert.ok(app.includes("setMealPhotoMenu(false)"), "dropdown closes on selection/outside tap");
+  assert.ok(app.includes("v2026.12.24-3"), "version label bumped");
+  const css = fs.readFileSync(path.join(__dirname, "styles.css"), "utf8");
+  assert.ok(css.includes(".photo-upload-menu") && css.includes("z-index:58"),
+    "dropdown floats above bottom tab bar");
+  const indexHtml = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
+  assert.ok(indexHtml.includes("app.js?v=20261224-3") && indexHtml.includes("styles.css?v=20261224-3"),
+    "cache-bust query bumped");
   const fv = fs.readFileSync(path.join(__dirname, "food-vision.js"), "utf8");
   assert.ok(fv.includes("indian-food-head-v2.json") && fv.includes("mergePredictions"));
 });

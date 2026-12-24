@@ -31,6 +31,7 @@
   let onboardingReading = false;
   let onboardingManual = false; // manual-entry fallback (unreadable/rejected file)
   let mealPhoto = null; // {dataUrl, fileName}
+  let mealPhotoMenuOpen = false; // "Upload photo" dropdown (Take photo / Upload photo)
   let mealItems = {}; // foodId -> portions (user-confirmed from photo)
   let mealAssessment = null; // MealAgent.assessMeal result (editable autofill)
   let mealVision = null; // {status:"loading"|"done"|"failed", progress, predictions, message}
@@ -347,7 +348,7 @@
       ? `<span class="user-chip">${session.picture ? `<img src="${esc(session.picture)}" alt="" referrerpolicy="no-referrer">` : ""}<span>${esc(session.name)}<br><small>${esc(session.email)} · ${esc(role || "")}</small></span></span>`
       : `<span class="user-chip"><span>Test entry<br><small>${esc(role)} · seed demo</small></span></span>`;
     app.innerHTML = `
-    <header class="topbar"><div><h1>🩺 Digi Medic</h1><div class="sub">${esc(title)} · test build · v2026.12.24-2</div></div>
+    <header class="topbar"><div><h1>🩺 Digi Medic</h1><div class="sub">${esc(title)} · test build · v2026.12.24-3</div></div>
       <div class="row">${userChip}<button class="btn secondary" id="signout">Sign out</button></div></header>
     <main class="wrap">
       <div class="banner">🧪 Test mode — data stays in this browser, separate per account. Not for real medical records yet.</div>
@@ -359,7 +360,7 @@
       audit(role === "doctor" ? "Doctor" : "Patient", "Signed out");
       Auth.clearSession(); session = null; role = null; identity = null; profile = null; onboarding = null;
       state = null; stateOwner = null; selectedPatient = null; // sign-out clears session only, never other users' data
-      mealPhoto = null; mealItems = {}; mealAssessment = null; mealVision = null; manualOpen = false; mealSearch = "";
+      mealPhoto = null; mealPhotoMenuOpen = false; mealItems = {}; mealAssessment = null; mealVision = null; manualOpen = false; mealSearch = "";
       pendingDelete = null; editingReading = null; deleteError = "";
       chatOpen = false; chatMessages = []; render();
     };
@@ -700,13 +701,18 @@
     return `<div class="card"><h2>📷 Meal photo agent</h2>
       <p class="muted">Add a photograph of your meal. The agent identifies the food from the photo, autofills approximate carbs/protein, and writes a recommendation if the meal is not ideal for your peaks-below-200 target.</p>
       <label>Meal photograph</label>
-      <div class="photo-pick-row">
-        <label class="btn secondary photo-pick" for="meal-photo-camera">📸 Take photo</label>
+      <div class="photo-upload-wrap" id="meal-photo-upload-wrap">
+        <button type="button" class="btn secondary photo-upload-btn" id="meal-photo-upload-toggle" aria-haspopup="menu" aria-expanded="${mealPhotoMenuOpen ? "true" : "false"}" aria-controls="meal-photo-menu">
+          <span>🖼️ Upload photo</span><span aria-hidden="true">▾</span>
+        </button>
+        <div class="photo-upload-menu" id="meal-photo-menu" role="menu" aria-label="Meal photo options" ${mealPhotoMenuOpen ? "" : "hidden"}>
+          <label class="photo-upload-option" role="menuitem" for="meal-photo-camera">📸 Take photo</label>
+          <label class="photo-upload-option" role="menuitem" for="meal-photo">🖼️ Upload photo</label>
+        </div>
         <input type="file" id="meal-photo-camera" accept="image/*" capture="environment" class="visually-hidden-file">
-        <label class="btn secondary photo-pick" for="meal-photo">🖼️ Choose from Photos / Files</label>
         <input type="file" id="meal-photo" accept="image/*" class="visually-hidden-file">
       </div>
-      <p class="muted small">Take a new photo, or choose an existing picture from your photo library or Files.</p>
+      <p class="muted small">Tap Upload photo, then take a new photo or choose an existing picture from your photo library or Files.</p>
       ${mealPhoto ? `<img class="meal-photo-preview" src="${mealPhoto.dataUrl}" alt="Meal photograph preview">
         <p class="muted small">${esc(mealPhoto.fileName)} · stored downscaled in this browser for the test build (Phase 2: encrypted object storage).</p>` : ""}
       <button class="btn" id="assess-meal" ${mealPhoto && !(mealVision && mealVision.status === "loading") ? "" : "disabled"}>${mealVision && mealVision.status === "loading" ? "🤖 Identifying food…" : "🤖 Identify food &amp; autofill"}</button>
@@ -952,7 +958,7 @@
           let dataUrl = canvas.toDataURL("image/jpeg", 0.72);
           if (dataUrl.length > 350000) dataUrl = canvas.toDataURL("image/jpeg", 0.5); // size guard
           mealPhoto = { dataUrl, fileName: file.name };
-          mealAssessment = null; mealVision = null; manualOpen = false; mealSearch = "";
+          mealAssessment = null; mealVision = null; manualOpen = false; mealPhotoMenuOpen = false; mealSearch = "";
           render();
         };
         img.src = reader.result;
@@ -963,6 +969,30 @@
       const input = document.getElementById(id);
       if (input) input.onchange = onMealPhotoChosen(input);
     });
+    /* "Upload photo" dropdown: toggle in place (no re-render, so the iOS
+       camera/library picker triggered by the option labels is never
+       disturbed), close on selection or outside tap. */
+    const mealPhotoWrap = document.getElementById("meal-photo-upload-wrap");
+    const mealPhotoToggle = document.getElementById("meal-photo-upload-toggle");
+    const mealPhotoMenu = document.getElementById("meal-photo-menu");
+    const setMealPhotoMenu = (open) => {
+      mealPhotoMenuOpen = open;
+      if (mealPhotoMenu) mealPhotoMenu.hidden = !open;
+      if (mealPhotoToggle) mealPhotoToggle.setAttribute("aria-expanded", open ? "true" : "false");
+    };
+    if (mealPhotoToggle) mealPhotoToggle.onclick = (e) => {
+      e.stopPropagation();
+      setMealPhotoMenu(!mealPhotoMenuOpen);
+    };
+    if (mealPhotoMenu) mealPhotoMenu.querySelectorAll(".photo-upload-option").forEach(opt => {
+      opt.addEventListener("click", () => setMealPhotoMenu(false));
+    });
+    document.onclick = (e) => {
+      if (mealPhotoMenuOpen && mealPhotoWrap && !mealPhotoWrap.contains(e.target)) setMealPhotoMenu(false);
+    };
+    document.onkeydown = (e) => {
+      if (e.key === "Escape" && mealPhotoMenuOpen) setMealPhotoMenu(false);
+    };
     const rerenderKeepScroll = () => { const y = window.scrollY; render(); window.scrollTo(0, y); };
     const mealManualToggle = document.getElementById("meal-manual-toggle");
     if (mealManualToggle) mealManualToggle.onclick = () => { manualOpen = !manualOpen; rerenderKeepScroll(); };
@@ -1090,7 +1120,7 @@
         recommendation: recEl ? recEl.value.trim() : ""
       });
       audit("Patient", mealAssessment ? "Approved proposed meal entry and logged it" : "Logged meal");
-      mealPhoto = null; mealItems = {}; mealAssessment = null; mealVision = null; manualOpen = false; mealSearch = "";
+      mealPhoto = null; mealPhotoMenuOpen = false; mealItems = {}; mealAssessment = null; mealVision = null; manualOpen = false; mealSearch = "";
       saveCurrent(); render();
     };
     const revoke = document.getElementById("revoke");
