@@ -352,12 +352,12 @@ scenario("Meals", "indian head v2: shipped, merged, below-0.50 no-autofill journ
   assert.ok(app.includes('for="meal-photo">🖼️ Upload photo</label>'));
   assert.ok(!app.includes("Choose from Photos / Files"), "old two-button picker must be gone");
   assert.ok(app.includes("setMealPhotoMenu(false)"), "dropdown closes on selection/outside tap");
-  assert.ok(app.includes("v2026.12.24-4"), "version label bumped");
+  assert.ok(app.includes("v2026.12.24-5"), "version label bumped");
   const css = fs.readFileSync(path.join(__dirname, "styles.css"), "utf8");
   assert.ok(css.includes(".photo-upload-menu") && css.includes("z-index:58"),
     "dropdown floats above bottom tab bar");
   const indexHtml = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
-  assert.ok(indexHtml.includes("app.js?v=20261224-4") && indexHtml.includes("styles.css?v=20261224-4"),
+  assert.ok(indexHtml.includes("app.js?v=20261224-5") && indexHtml.includes("styles.css?v=20261224-5"),
     "cache-bust query bumped");
   const fv = fs.readFileSync(path.join(__dirname, "food-vision.js"), "utf8");
   assert.ok(fv.includes("indian-food-head-v2.json") && fv.includes("mergePredictions"));
@@ -375,6 +375,9 @@ scenario("Meals", "model accuracy vs confidence log: journey + panel/export/clea
   const e1 = ModelLog.addEntry(email, ModelLog.makeEntry(merged, { fileName: "03-idli.jpg" }), storage);
   assert.strictEqual(ModelLog.summarize(ModelLog.loadLog(email, storage)).scored, 0,
     "pending identification must not score itself");
+  const hypo = ModelLog.hypothetical(ModelLog.loadLog(email, storage), e1);
+  assert.ok(hypo && hypo.bucket && hypo.ifCorrect.top1Accuracy === 1 &&
+    hypo.ifCorrected.top1Accuracy === 0, "hypothetical approve/correct preview for pending entry");
   ModelLog.finalizeEntry(email, e1.id, ["idli"], storage);
   // Unsure identification -> reject proposal -> manual correct -> approve:
   // same entry finalizes as corrected (ground truth from patient).
@@ -393,12 +396,16 @@ scenario("Meals", "model accuracy vs confidence log: journey + panel/export/clea
     "Accuracy by confidence bucket", "Per-dish accuracy", "Top confusions",
     "Recent identifications", "model-log-export-json", "model-log-export-csv",
     "model-log-clear", "pendingModelLogId", "finalizeEntry", "rejectEntry",
-    "No identifications logged yet", "v2026.12.24-4"])
+    "Latest identification — parameters (shown before approval)",
+    "If you approve as correct", "If you correct it (top-1 wrong)",
+    "not scored yet — parameters above are already final",
+    "bucketFor", "hypothetical", "entryParams",
+    "No identifications logged yet", "v2026.12.24-5"])
     assert.ok(app.includes(marker), marker);
   const css = fs.readFileSync(path.join(__dirname, "styles.css"), "utf8");
   assert.ok(css.includes(".model-log") && css.includes(".mlog-table"));
   const indexHtml = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
-  assert.ok(indexHtml.includes("model-log.js?v=20261224-4"));
+  assert.ok(indexHtml.includes("model-log.js?v=20261224-5"));
 });
 
 console.log("\nE2E scenarios: " + passed + " passed, " + failed + " failed");

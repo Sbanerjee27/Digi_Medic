@@ -125,6 +125,48 @@
   function isScored(e) {
     return (e.status === "approved" || e.status === "corrected") && e.finalId && e.predictedId;
   }
+  /* Which confidence bucket one identification falls in — shown
+     immediately, before approval, so parameters are visible whether
+     the guess later succeeds or fails. */
+  function bucketFor(confidence) {
+    if (confidence === null || confidence === undefined || !isFinite(confidence)) return null;
+    for (var i = 0; i < BUCKETS.length; i++)
+      if (confidence >= BUCKETS[i].min && confidence < BUCKETS[i].max) return BUCKETS[i];
+    return BUCKETS[BUCKETS.length - 1];
+  }
+  /* Hypothetical effect of THIS entry on aggregates: what top-1
+     accuracy / mean confidence / calibration gap / its bucket
+     accuracy become if approved as correct vs corrected (top-1
+     wrong). Base excludes this entry (so an already-scored entry is
+     not double-counted); the entry itself stays unscored in real
+     aggregates while pending/rejected — this is preview only. */
+  function hypothetical(entries, entry) {
+    if (!entry || !entry.predictedId || entry.confidence === null ||
+        entry.confidence === undefined) return null;
+    var base = (entries || []).filter(function (e) {
+      return isScored(e) && e.id !== entry.id;
+    });
+    var bucket = bucketFor(entry.confidence);
+    function scenario(correct) {
+      var all = base.concat([{ confidence: entry.confidence, correctTop1: correct }]);
+      var n = all.length;
+      var correctCount = all.filter(function (e) { return e.correctTop1; }).length;
+      var meanConf = all.reduce(function (a, e) { return a + (e.confidence || 0); }, 0) / n;
+      var accuracy = correctCount / n;
+      var inBucket = base.filter(function (e) {
+        var b = bucketFor(e.confidence); return b && bucket && b.id === bucket.id;
+      });
+      var bucketCorrect = inBucket.filter(function (e) { return e.correctTop1; }).length +
+        (correct ? 1 : 0);
+      var bucketCount = inBucket.length + 1;
+      return { scored: n, top1Correct: correctCount, top1Accuracy: accuracy,
+        meanConfidence: meanConf, calibrationGap: accuracy - meanConf,
+        bucketCount: bucketCount, bucketCorrect: bucketCorrect,
+        bucketAccuracy: bucketCorrect / bucketCount };
+    }
+    return { bucket: bucket, baseScored: base.length,
+      ifCorrect: scenario(true), ifCorrected: scenario(false) };
+  }
   /* All accuracy-vs-confidence parameters for the panel. Accuracy is
      null (not 0) when there is nothing scored yet — honest empty. */
   function summarize(entries) {
@@ -212,6 +254,7 @@
     loadLog: loadLog, saveLog: saveLog, clearLog: clearLog,
     makeEntry: makeEntry, addEntry: addEntry, finalizeEntry: finalizeEntry,
     rejectEntry: rejectEntry, failEntry: failEntry, isScored: isScored,
+    bucketFor: bucketFor, hypothetical: hypothetical,
     summarize: summarize, toCsv: toCsv };
   global.DigiMedicModelLog = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;

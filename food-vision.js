@@ -144,7 +144,7 @@
   }
 
   /* ---- Trained Indian-food head (v2) ---- */
-  var HEAD_MODEL_URL = "indian-food-head-v2.json?v=20261224-4";
+  var HEAD_MODEL_URL = "indian-food-head-v2.json?v=20261224-5";
   var REJECT_THRESHOLD = 0.5; // below this merged confidence: no autofill
   /* Head class -> meal-agent FOODS id (every target exists in FOODS). */
   var HEAD_CLASS_MAP = {

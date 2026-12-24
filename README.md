@@ -142,7 +142,13 @@ Or just open `index.html` in a browser.
    by confidence bucket (below 50%, 50–60 … 90–100%), per-dish
    accuracy, top confusions and recent entries, with JSON/CSV export
    and a confirm-to-clear button. Pending/rejected entries are counted
-   but never scored; a fresh log is honestly empty.
+   but never scored; a fresh log is honestly empty. The **latest
+   identification's parameters** (predicted dish, confidence, bucket,
+   top-3, head/CLIP scores, source, unsure flag) show immediately,
+   before approval, with a preview of how approving-as-correct vs
+   correcting it would move top-1 accuracy, calibration gap and its
+   bucket accuracy — preview only, pending stays unscored. Recent
+   entries show the same parameters for pending/rejected too.
 6. **Delete / edit your records (patient-owned)** — every trend card lists
    its readings with **✏️ Edit** (value + date) and **🗑️ Delete**; uploaded
    test reports/prescriptions (Reports tab), prescription records and

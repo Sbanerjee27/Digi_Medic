@@ -811,5 +811,36 @@ check("model log: approve/correct/reject/pending scoring + buckets + calibration
   ModelLog.clearLog(email, storage);
   assert.strictEqual(ModelLog.loadLog(email, storage).length, 0);
 });
+check("model log: latest parameters + hypothetical approve vs correct (pending unscored)", () => {
+  const storage = memStorage();
+  const email = "latest@example.com";
+  const pred = (id, score, head, zero) => ({ id, score, headScore: head, zeroScore: zero, source: "indian-head+clip" });
+  assert.strictEqual(ModelLog.bucketFor(0.85).id, "80-90");
+  assert.strictEqual(ModelLog.bucketFor(0.49).id, "lt50");
+  assert.strictEqual(ModelLog.bucketFor(1).id, "90-100");
+  assert.strictEqual(ModelLog.bucketFor(null), null);
+  // One scored correct entry as base, then a pending 85% entry.
+  const e1 = ModelLog.addEntry(email, ModelLog.makeEntry([pred("idli", 0.9, 0.95, 0.7)], {}), storage);
+  ModelLog.finalizeEntry(email, e1.id, ["idli"], storage);
+  const pending = ModelLog.addEntry(email, ModelLog.makeEntry(
+    [pred("roti", 0.85, 0.9, 0.5), pred("paratha", 0.1, 0.08, 0.3)], { fileName: "x.jpg" }), storage);
+  const entries = ModelLog.loadLog(email, storage);
+  // Aggregate stays honest: pending not scored.
+  assert.strictEqual(ModelLog.summarize(entries).scored, 1);
+  const h = ModelLog.hypothetical(entries, pending);
+  assert.strictEqual(h.bucket.id, "80-90"); assert.strictEqual(h.baseScored, 1);
+  assert.strictEqual(h.ifCorrect.scored, 2); assert.strictEqual(h.ifCorrect.top1Accuracy, 1);
+  assert.ok(Math.abs(h.ifCorrect.meanConfidence - 0.875) < 1e-9);
+  assert.ok(Math.abs(h.ifCorrect.calibrationGap - 0.125) < 1e-9);
+  assert.strictEqual(h.ifCorrect.bucketAccuracy, 1);
+  assert.strictEqual(h.ifCorrected.top1Accuracy, 0.5);
+  assert.ok(Math.abs(h.ifCorrected.calibrationGap - (0.5 - 0.875)) < 1e-9);
+  assert.strictEqual(h.ifCorrected.bucketAccuracy, 0);
+  // Already-scored entry is excluded from base (no double count).
+  const scoredEntry = entries.find(e => e.id === e1.id);
+  assert.strictEqual(ModelLog.hypothetical(entries, scoredEntry).baseScored, 0);
+  // Failed entry has no hypothetical.
+  assert.strictEqual(ModelLog.hypothetical(entries, ModelLog.makeEntry([], {})), null);
+});
 
 console.log("\n" + passed + " tests passed");

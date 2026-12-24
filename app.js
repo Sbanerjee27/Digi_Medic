@@ -350,7 +350,7 @@
       ? `<span class="user-chip">${session.picture ? `<img src="${esc(session.picture)}" alt="" referrerpolicy="no-referrer">` : ""}<span>${esc(session.name)}<br><small>${esc(session.email)} · ${esc(role || "")}</small></span></span>`
       : `<span class="user-chip"><span>Test entry<br><small>${esc(role)} · seed demo</small></span></span>`;
     app.innerHTML = `
-    <header class="topbar"><div><h1>🩺 Digi Medic</h1><div class="sub">${esc(title)} · test build · v2026.12.24-4</div></div>
+    <header class="topbar"><div><h1>🩺 Digi Medic</h1><div class="sub">${esc(title)} · test build · v2026.12.24-5</div></div>
       <div class="row">${userChip}<button class="btn secondary" id="signout">Sign out</button></div></header>
     <main class="wrap">
       <div class="banner">🧪 Test mode — data stays in this browser, separate per account. Not for real medical records yet.</div>
@@ -718,14 +718,36 @@
       <td>${pct(d.accuracy)} ${bar(d.accuracy)}</td><td>${pct(d.meanConfidence)}</td></tr>`).join("");
     const confusionRows = s.confusions.slice(0, 8).map(c =>
       `<li>${esc(label(c.predictedId))} → actually ${esc(label(c.finalId))} ×${c.count}</li>`).join("");
+    const gap = x => x === null || x === undefined ? "—" : (x >= 0 ? "+" : "") + Math.round(x * 100) + " pts";
+    const entryParams = e => {
+      const b = ModelLog.bucketFor(e.confidence);
+      return `Predicted <strong>${esc(label(e.predictedId))}</strong> · confidence <strong>${pct(e.confidence)}</strong>${e.unsure ? " (unsure, below 50%)" : ""} · bucket <strong>${b ? esc(b.label) : "—"}</strong><br>
+      Top-3: ${(e.top3 || []).map(p => esc(label(p.id)) + " " + pct(p.score)).join(", ") || "—"}<br>
+      Indian-head ${pct(e.headScore)} · CLIP zero-shot ${pct(e.zeroScore)} · source: ${esc(e.source || "—")}${e.headLoaded === false ? " (Indian head not loaded)" : ""}<br>
+      Status: ${esc(e.status)}${e.finalId ? " · final: " + esc(label(e.finalId)) + (e.correctTop1 ? " ✅ top-1 correct" : e.correctTop3 ? " ◐ in top-3" : " ❌ missed top-3") : e.status === "pending" ? " · not scored yet — parameters above are already final, only correctness waits on your approve/correct" : e.status === "rejected" ? " · not scored" : ""}`;
+    };
+    const latest = entries.length ? entries[entries.length - 1] : null;
+    const hypo = latest ? ModelLog.hypothetical(entries, latest) : null;
+    const hypoRow = (title, sc) => `<tr><td>${title}</td><td>${sc.top1Correct}/${sc.scored} = ${pct(sc.top1Accuracy)}</td><td>${pct(sc.meanConfidence)}</td><td>${gap(sc.calibrationGap)}</td><td>${sc.bucketCorrect}/${sc.bucketCount} = ${pct(sc.bucketAccuracy)}</td></tr>`;
+    const latestHtml = latest ? `<div class="mlog-latest">
+      <h4>Latest identification — parameters (shown before approval)</h4>
+      <p class="small" style="margin:4px 0"><strong>${esc(String(latest.at).slice(0, 16).replace("T", " "))}</strong> · ${esc(latest.fileName || "photo")}<br>${entryParams(latest)}</p>
+      ${hypo ? `<p class="muted small">What this one entry will do to the totals — preview only, nothing is scored until you approve or correct it:</p>
+      <div class="mlog-table-wrap"><table class="mlog-table">
+        <thead><tr><th>Scenario</th><th>Top-1 accuracy</th><th>Mean conf.</th><th>Calibration gap</th><th>${esc(hypo.bucket.label)} bucket</th></tr></thead>
+        <tbody>
+          ${hypoRow("✅ If you approve as correct", hypo.ifCorrect)}
+          ${hypoRow("✏️ If you correct it (top-1 wrong)", hypo.ifCorrected)}
+        </tbody></table></div>` : `<p class="muted small">No prediction parameters for this entry (identification failed to load).</p>`}
+    </div>` : "";
     const recent = entries.slice(-10).reverse().map(e => `<li>
       <strong>${esc(String(e.at).slice(0, 16).replace("T", " "))}</strong> · ${esc(e.fileName || "photo")}<br>
-      <span class="muted">Predicted ${esc(label(e.predictedId))} ${e.confidence === null ? "" : Math.round(e.confidence * 100) + "%"}${e.unsure ? " (unsure)" : ""} · top-3: ${e.top3.map(p => esc(label(p.id)) + " " + Math.round(p.score * 100) + "%").join(", ") || "—"}<br>
-      ${e.headScore !== null || e.zeroScore !== null ? `Indian-head ${pct(e.headScore)} · CLIP zero-shot ${pct(e.zeroScore)} · ` : ""}Status: ${esc(e.status)}${e.finalId ? " · final: " + esc(label(e.finalId)) + (e.correctTop1 ? " ✅ top-1 correct" : e.correctTop3 ? " ◐ in top-3" : " ❌ missed top-3") : ""}</span></li>`).join("");
+      <span class="muted">${entryParams(e)}</span></li>`).join("");
     return `<div class="model-log" id="model-log-panel">
       <h3>📊 Model accuracy vs confidence</h3>
       <p class="muted small">Logged on this phone only — no photo stored, nothing uploaded. Accuracy counts only identifications you approved or corrected; pending/rejected ones are shown but never scored.</p>
-      ${s.total === 0 ? `<p class="muted">No identifications logged yet. Identify a meal photo above, then approve or correct it — your first accuracy numbers will appear here.</p>` : `
+      ${s.total === 0 ? `<p class="muted">No identifications logged yet. Identify a meal photo above — its predicted dish, confidence, bucket, top-3 and head/CLIP scores will appear here immediately, before you approve or correct it.</p>` : `
+      ${latestHtml}
       <div class="mlog-stats">
         <div><strong>${s.scored}</strong><span>scored (approved/corrected)</span></div>
         <div><strong>${pct(s.top1Accuracy)}</strong><span>top-1 accuracy (${s.top1Correct}/${s.scored})</span></div>

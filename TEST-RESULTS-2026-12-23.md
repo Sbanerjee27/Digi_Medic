@@ -174,3 +174,18 @@ All test data is fictional/anonymised — no personal medical data.
   25 scenarios passed (1 new). Version v2026.12.24-4.
 - Manual/device (not faked): iPhone panel layout above tab bar,
   export download, generating entries with the sample-photo pack.
+
+## Addendum — 24 Dec 2026: latest-identification parameters before approval
+
+- Panel now always shows the latest identification's parameters
+  immediately (predicted dish, confidence %, confidence bucket,
+  top-3 with confidences, Indian-head vs CLIP zero-shot scores +
+  source, unsure flag, status), whether it later succeeds or fails.
+- Hypothetical preview: effect on top-1 accuracy, mean confidence,
+  calibration gap and bucket accuracy if approved as correct vs
+  corrected (top-1 wrong); base excludes the entry itself, pending/
+  rejected remain unscored in real aggregates.
+- Recent entries show the same parameters for pending/rejected.
+- Automated: `node tests.js` 61 passed (1 new), `node e2e-tests.js`
+  25 scenarios passed. Version v2026.12.24-5.
+- Manual/device (not faked): iPhone layout of latest-parameters card.
