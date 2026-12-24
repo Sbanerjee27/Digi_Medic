@@ -103,9 +103,16 @@ Or just open `index.html` in a browser.
    of the meal and tap **Identify food & autofill**: an open CLIP vision
    model (`Xenova/clip-vit-base-patch32`, MIT-licensed weights) runs
    **entirely in your browser** (Transformers.js + ONNX Runtime Web/WASM),
-   identifies the food from the photo itself (42 candidate foods, Indian
-   dishes included — jalebi/imarti, samosa, dosa, biryani…), shows its
-   confidence with tappable alternatives, and autofills approximate
+   identifies the food from the photo itself. A **trained Indian-food
+   head** (`indian-food-head-v2.json`, ~20 KB, 28 classes — roti,
+   paratha, idli, sabzi, dal, egg curry, snack-mix/nimki-style, sweets…)
+   scores the same CLIP embedding (held-out web-photo top-1 89.7%,
+   top-3 97.2%; home/thali photos will score lower), merged with CLIP
+   zero-shot candidates for foods the head lacks (rice, egg, fruit…).
+   **Below 50% merged confidence it does not autofill** — it shows
+   “🤔 Not sure — pick one” with the top-3 guesses plus the manual
+   picker, and nothing is logged until you approve the proposal.
+   At/above 50% it autofills approximate
    carbs/protein/calories/fat/fibre plus a **recommendation** when the
    meal is not ideal (high carb load, low protein/fibre, refined/sugary
    items) — practical portion/pairing/walk/swap advice, never insulin or

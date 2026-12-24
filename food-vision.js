@@ -16,6 +16,15 @@
  * meal; alternatives are shown tappable so the patient can correct it.
  * If the model cannot load (offline, old browser), the app falls back
  * honestly to manual item chips — never a fake identification.
+ *
+ * INDIAN-FOOD HEAD (v2, 24 Dec 2026): a small trained classifier head
+ * (indian-food-head-v2.json, ~20 KB int8, 28 Indian classes) sits on the
+ * same CLIP image embedding — no extra encoder download, photo still
+ * never leaves the device, free for lifetime. Held-out web-photo test:
+ * top-1 89.7%, top-3 97.2%; home/thali photos will score lower. Head
+ * probabilities are temperature-calibrated; merged confidence below
+ * 0.50 means NO autofill — UI shows top-3 + manual picker ("Not sure —
+ * pick one") and nothing is logged until the patient approves.
  */
 (function (global) {
   "use strict";
@@ -134,6 +143,95 @@
     }).sort(function (a, b) { return b.score - a.score; });
   }
 
+  /* ---- Trained Indian-food head (v2) ---- */
+  var HEAD_MODEL_URL = "indian-food-head-v2.json";
+  var REJECT_THRESHOLD = 0.5; // below this merged confidence: no autofill
+  /* Head class -> meal-agent FOODS id (every target exists in FOODS). */
+  var HEAD_CLASS_MAP = {
+    "biryani": "biryani", "cholebhature": "chole", "dabeli": "dabeli",
+    "dal": "dal", "dhokla": "dhokla", "dosa": "dosa", "jalebi": "jalebi",
+    "kathiroll": "kathi-roll", "kofta": "kofta", "naan": "naan",
+    "pakora": "pakora", "paneer": "paneer", "panipuri": "panipuri",
+    "pavbhaji": "pav-bhaji", "vadapav": "vada-pav", "egg-curry": "egg-curry",
+    "gulab-jamun": "gulab-jamun", "idli": "idli", "khichdi": "khichdi",
+    "kulfi": "kulfi", "paratha": "paratha", "poha": "poha",
+    "rajma-chawal": "rajma-chawal", "rasgulla": "rasgulla", "roti": "roti",
+    "sabzi": "sabji", "samosa": "samosa", "snack-mix": "snack-mix"
+  };
+
+  /* imageVector (512-d CLIP image_embeds) + parsed head JSON ->
+     [{id: head class, score: calibrated probability}] sorted desc. */
+  function scoreWithHead(imageVector, head) {
+    var bin = typeof atob === "function"
+      ? atob(head.weights_int8_b64)
+      : Buffer.from(head.weights_int8_b64, "base64").toString("binary");
+    var dim = head.dim, n = head.classes.length;
+    var norm = 0, j, c;
+    for (j = 0; j < dim; j++) norm += imageVector[j] * imageVector[j];
+    norm = Math.sqrt(norm) || 1;
+    var logits = [];
+    for (c = 0; c < n; c++) {
+      var s = head.bias[c];
+      for (j = 0; j < dim; j++) {
+        var byte = bin.charCodeAt(c * dim + j);
+        if (byte > 127) byte -= 256;
+        s += byte * head.weight_scale * (imageVector[j] / norm);
+      }
+      logits.push(s / head.temperature);
+    }
+    var max = Math.max.apply(null, logits);
+    var exps = logits.map(function (z) { return Math.exp(z - max); });
+    var sum = exps.reduce(function (a, b) { return a + b; }, 0);
+    return head.classes.map(function (id, i) {
+      return { id: id, score: exps[i] / sum };
+    }).sort(function (a, b) { return b.score - a.score; });
+  }
+
+  /* Merge head predictions (calibrated, 28 Indian classes) with
+     zero-shot candidates (42 foods, incl. rice/egg/fruit the head
+     lacks). Merged confidence: head-mapped foods 0.8*head +
+     0.2*zero-shot (head is far more accurate on its classes;
+     agreement boosts), zero-shot-only foods 0.75*zero-shot
+     (discounted, uncalibrated). Returns [{id, score, headScore,
+     zeroScore, source}] sorted desc; caller must not autofill when
+     top score < REJECT_THRESHOLD. */
+  function mergePredictions(zeroShot, headPreds) {
+    var byId = {};
+    (zeroShot || []).forEach(function (p) {
+      byId[p.id] = { id: p.id, headScore: null, zeroScore: p.score, sim: p.sim };
+    });
+    (headPreds || []).forEach(function (p) {
+      var id = HEAD_CLASS_MAP[p.id] || p.id;
+      if (!byId[id]) byId[id] = { id: id, headScore: null, zeroScore: null };
+      byId[id].headScore = Math.max(byId[id].headScore || 0, p.score);
+      byId[id].headClass = p.id;
+    });
+    return Object.keys(byId).map(function (id) {
+      var e = byId[id];
+      e.score = e.headScore !== null
+        ? 0.8 * e.headScore + 0.2 * (e.zeroScore || 0)
+        : 0.75 * (e.zeroScore || 0);
+      e.source = e.headScore !== null
+        ? (e.zeroScore !== null ? "indian-head+clip" : "indian-head")
+        : "clip-zero-shot";
+      return e;
+    }).sort(function (a, b) { return b.score - a.score; });
+  }
+
+  var headPromise = null;
+  function loadHead() {
+    if (headPromise) return headPromise;
+    headPromise = fetch(HEAD_MODEL_URL, { cache: "force-cache" })
+      .then(function (r) { if (!r.ok) throw new Error("head " + r.status); return r.json(); })
+      .then(function (head) {
+        if (!head || !Array.isArray(head.classes) || head.dim !== EMBED_DIM ||
+            typeof head.weights_int8_b64 !== "string") throw new Error("bad head");
+        return head;
+      });
+    headPromise.catch(function () { headPromise = null; });
+    return headPromise;
+  }
+
   function confidenceLabel(score) {
     if (score >= 0.5) return "high";
     if (score >= 0.25) return "medium";
@@ -175,7 +273,19 @@
     var output = await loaded.vision(inputs);
     var embeds = output.image_embeds;
     var vector = Array.from(embeds.data.slice(0, EMBED_DIM));
-    return scoreImage(vector);
+    var zeroShot = scoreImage(vector);
+    try {
+      var head = await loadHead();
+      var merged = mergePredictions(zeroShot, scoreWithHead(vector, head));
+      merged.headLoaded = true;
+      return merged;
+    } catch (err) {
+      /* Head JSON unavailable (e.g. file://): zero-shot only, still
+         subject to the 0.50 no-autofill rule in the UI. */
+      var fallback = mergePredictions(zeroShot, []);
+      fallback.headLoaded = false;
+      return fallback;
+    }
   }
 
   var api = {
@@ -185,6 +295,12 @@
     CANDIDATES: CANDIDATES,
     decodeEmbeddings: decodeEmbeddings,
     scoreImage: scoreImage,
+    HEAD_MODEL_URL: HEAD_MODEL_URL,
+    REJECT_THRESHOLD: REJECT_THRESHOLD,
+    HEAD_CLASS_MAP: HEAD_CLASS_MAP,
+    scoreWithHead: scoreWithHead,
+    mergePredictions: mergePredictions,
+    loadHead: loadHead,
     confidenceLabel: confidenceLabel,
     classifyPhoto: classifyPhoto
   };

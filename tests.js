@@ -387,8 +387,9 @@ check("manual picker search filters by name and category", () => {
 check("manual picker auto-expands only on failure / low confidence / needs-confirmation", () => {
   assert.strictEqual(Meal.shouldAutoExpandManual(null, null), false);
   assert.strictEqual(Meal.shouldAutoExpandManual({ status: "loading" }, null), false);
-  assert.strictEqual(Meal.shouldAutoExpandManual({ status: "done", predictions: [{ id: "jalebi", score: 0.44 }] }, null), false);
-  assert.strictEqual(Meal.shouldAutoExpandManual({ status: "done", predictions: [{ id: "jalebi", score: 0.25 }] }, null), false);
+  assert.strictEqual(Meal.shouldAutoExpandManual({ status: "done", predictions: [{ id: "jalebi", score: 0.44 }] }, null), true);
+  assert.strictEqual(Meal.shouldAutoExpandManual({ status: "done", predictions: [{ id: "jalebi", score: 0.25 }] }, null), true);
+  assert.strictEqual(Meal.shouldAutoExpandManual({ status: "done", predictions: [{ id: "jalebi", score: 0.5 }] }, null), false);
   assert.strictEqual(Meal.shouldAutoExpandManual({ status: "done", predictions: [{ id: "jalebi", score: 0.18 }] }, null), true);
   assert.strictEqual(Meal.shouldAutoExpandManual({ status: "failed" }, null), true);
   assert.strictEqual(Meal.shouldAutoExpandManual(null, { needsConfirmation: true }), true);
@@ -719,6 +720,38 @@ check("dashboard summary carries source citations", () => {
   const lines = Data.agentSummary(Data.seed()).join(" ");
   assert.ok(lines.includes("[source:"), lines);
   assert.ok(lines.includes("meal log"));
+});
+
+check("indian-food head v2: shipped JSON, 28 classes, all map to foods, calibrated probs", () => {
+  const fs = require("fs");
+  const head = JSON.parse(fs.readFileSync(__dirname + "/indian-food-head-v2.json", "utf8"));
+  assert.strictEqual(head.classes.length, 28);
+  assert.strictEqual(head.dim, FoodVision.EMBED_DIM);
+  const ids = new Set(Meal.FOODS.map(f => f.id));
+  for (const c of head.classes) assert.ok(ids.has(FoodVision.HEAD_CLASS_MAP[c]), c);
+  for (const c of ["roti", "paratha", "idli", "sabzi", "egg-curry", "snack-mix"])
+    assert.ok(head.classes.includes(c), c);
+  const preds = FoodVision.scoreWithHead(new Array(512).fill(0.01), head);
+  assert.strictEqual(preds.length, 28);
+  assert.ok(Math.abs(preds.reduce((a, p) => a + p.score, 0) - 1) < 1e-6);
+  assert.ok(preds[0].score >= preds[1].score && preds[1].score >= preds[2].score);
+});
+check("merge: confident head autofills, low confidence below 0.50, zero-shot-only rice can win", () => {
+  const zero = [{ id: "roti", score: 0.3 }, { id: "rice", score: 0.05 }, { id: "dal", score: 0.01 }];
+  const merged = FoodVision.mergePredictions(zero,
+    [{ id: "roti", score: 0.9 }, { id: "paratha", score: 0.06 }, { id: "naan", score: 0.02 }]);
+  assert.strictEqual(merged[0].id, "roti");
+  assert.ok(merged[0].score >= FoodVision.REJECT_THRESHOLD, merged[0].score);
+  assert.ok(merged.slice(0, 3).some(p => p.id === "paratha"));
+  const unsure = FoodVision.mergePredictions(zero,
+    [{ id: "roti", score: 0.4 }, { id: "paratha", score: 0.35 }, { id: "sabzi", score: 0.1 }]);
+  assert.ok(unsure[0].score < 0.5, unsure[0].score);
+  const rice = FoodVision.mergePredictions(
+    [{ id: "rice", score: 0.95 }, { id: "roti", score: 0.02 }],
+    [{ id: "rajma-chawal", score: 0.4 }, { id: "khichdi", score: 0.3 }]);
+  assert.strictEqual(rice[0].id, "rice");
+  assert.ok(rice[0].score >= 0.5);
+  assert.strictEqual(FoodVision.REJECT_THRESHOLD, 0.5);
 });
 
 console.log("\n" + passed + " tests passed");

@@ -206,7 +206,7 @@ scenario("Meals", "manual correction: grouped categories, search, auto-expand ru
   const groups = Meal.groupedFoods("");
   assert.strictEqual(groups.flatMap(g => g.foods).length, Meal.FOODS.length);
   assert.deepStrictEqual(Meal.searchFoods("paneer").map(f => f.id), ["paneer"]);
-  assert.strictEqual(Meal.shouldAutoExpandManual({ status: "done", predictions: [{ id: "jalebi", score: 0.44 }] }, null), false);
+  assert.strictEqual(Meal.shouldAutoExpandManual({ status: "done", predictions: [{ id: "jalebi", score: 0.44 }] }, null), true);
   assert.strictEqual(Meal.shouldAutoExpandManual({ status: "failed" }, null), true);
   const app = fs.readFileSync(path.join(__dirname, "app.js"), "utf8");
   assert.ok(app.includes("let manualOpen = false"), "manual picker collapsed by default (no chip wall)");
@@ -317,6 +317,30 @@ scenario("Citations/approval", "chat citations + proposal approve/reject UI pres
   assert.ok(r.citations[0].source.includes("lab.pdf"));
   assert.ok(Agent.answer(Data.emptyState("Q", 40), "patient", "Latest HbA1c?")
     .startsWith("No record found"));
+});
+
+scenario("Meals", "indian head v2: shipped, merged, below-0.50 no-autofill journey, proposal gate", () => {
+  const head = JSON.parse(fs.readFileSync(path.join(__dirname, "indian-food-head-v2.json"), "utf8"));
+  assert.strictEqual(head.classes.length, 28);
+  const headPreds = FoodVision.scoreWithHead(new Array(512).fill(0.02), head);
+  assert.ok(Math.abs(headPreds.reduce((a, p) => a + p.score, 0) - 1) < 1e-6);
+  const unsure = FoodVision.mergePredictions(
+    [{ id: "roti", score: 0.25 }, { id: "rice", score: 0.2 }],
+    [{ id: "roti", score: 0.38 }, { id: "paratha", score: 0.34 }, { id: "sabzi", score: 0.12 }]);
+  assert.ok(unsure[0].score < FoodVision.REJECT_THRESHOLD);
+  assert.strictEqual(Meal.shouldAutoExpandManual({ status: "done", predictions: unsure }, null), true);
+  const a = Meal.assessMeal({ items: [{ id: unsure[1].id, portions: 1 }], userConfirmed: true });
+  assert.strictEqual(a.needsConfirmation, false);
+  const pr = Data.makeProposal("meal-entry", a, "meal.jpg");
+  assert.strictEqual(Data.proposalCanWrite(pr), false);
+  Data.rejectProposal(pr);
+  assert.strictEqual(Data.proposalCanWrite(pr), false);
+  const app = fs.readFileSync(path.join(__dirname, "app.js"), "utf8");
+  for (const marker of ["Not sure — pick one", "below 50%, nothing autofilled",
+    "REJECT_THRESHOLD", "predictions.slice(0, 3)", "Indian-food model (28 dishes)"])
+    assert.ok(app.includes(marker), marker);
+  const fv = fs.readFileSync(path.join(__dirname, "food-vision.js"), "utf8");
+  assert.ok(fv.includes("indian-food-head-v2.json") && fv.includes("mergePredictions"));
 });
 
 console.log("\nE2E scenarios: " + passed + " passed, " + failed + " failed");

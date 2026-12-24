@@ -63,7 +63,21 @@
     { id: "fries", label: "French fries (medium)", category: "Snacks & sweets",    carbs: 43, protein: 4,  calories: 365, fat: 17, fibre: 4, refined: true },
     { id: "apple", label: "Apple (1)", category: "Vegetables, fruit & dairy",                carbs: 25, protein: 0,  calories: 95,  fat: 0,  fibre: 4 },
     { id: "cake", label: "Cake (1 slice)", category: "Snacks & sweets",           carbs: 45, protein: 4,  calories: 350, fat: 16, fibre: 1, refined: true, sugary: true },
-    { id: "ice-cream", label: "Ice cream (1 scoop)", category: "Snacks & sweets",    carbs: 24, protein: 3,  calories: 210, fat: 11, fibre: 0, sugary: true }
+    { id: "ice-cream", label: "Ice cream (1 scoop)", category: "Snacks & sweets",    carbs: 24, protein: 3,  calories: 210, fat: 11, fibre: 0, sugary: true },
+    /* Added 24 Dec 2026 for the trained Indian-food head (28 classes):
+       every head class must map to a nutrition-table food. Macros are
+       per-portion estimates, editable like all others. */
+    { id: "dabeli", label: "Dabeli (1)", category: "Snacks & sweets",           carbs: 38, protein: 6,  calories: 320, fat: 14, fibre: 4, refined: true },
+    { id: "dhokla", label: "Dhokla (2 pieces)", category: "Breakfast",          carbs: 30, protein: 6,  calories: 200, fat: 6,  fibre: 3 },
+    { id: "kathi-roll", label: "Kathi roll (1)", category: "Meals & mains",      carbs: 45, protein: 12, calories: 380, fat: 16, fibre: 4, refined: true },
+    { id: "kofta", label: "Kofta curry (1 cup)", category: "Meals & mains",     carbs: 18, protein: 8,  calories: 320, fat: 22, fibre: 4 },
+    { id: "naan", label: "Naan (1)", category: "Staples",                        carbs: 45, protein: 6,  calories: 260, fat: 6,  fibre: 2, refined: true },
+    { id: "panipuri", label: "Panipuri (6)", category: "Snacks & sweets",        carbs: 30, protein: 4,  calories: 220, fat: 8,  fibre: 3, refined: true },
+    { id: "vada-pav", label: "Vada pav (1)", category: "Snacks & sweets",        carbs: 42, protein: 7,  calories: 320, fat: 14, fibre: 4, refined: true },
+    { id: "egg-curry", label: "Egg curry (1 cup)", category: "Protein",         carbs: 8,  protein: 13, calories: 220, fat: 16, fibre: 2 },
+    { id: "kulfi", label: "Kulfi (1)", category: "Snacks & sweets",              carbs: 28, protein: 5,  calories: 240, fat: 12, fibre: 0, sugary: true },
+    { id: "rajma-chawal", label: "Rajma chawal (1 plate)", category: "Meals & mains", carbs: 70, protein: 14, calories: 520, fat: 10, fibre: 11 },
+    { id: "snack-mix", label: "Snack mix / nimki-style (30 g)", category: "Snacks & sweets", carbs: 18, protein: 3, calories: 160, fat: 9, fibre: 2, refined: true }
   ];
 
   /* Manual-correction picker organisation (23 Dec 2026 cleanup): the 40+
@@ -91,14 +105,14 @@
 
   /* The manual picker stays collapsed by default; it auto-expands only
      when the agent needs the user's help: identification failed, came back
-     low-confidence (<25%, matching the "low, please check" label), or the
+     below the 0.50 autofill threshold ("Not sure — pick one"), or the
      assessment needs confirmation. */
   function shouldAutoExpandManual(vision, assessment) {
     if (assessment && assessment.needsConfirmation) return true;
     if (!vision) return false;
     if (vision.status === "failed") return true;
     if (vision.status === "done" && vision.predictions && vision.predictions.length &&
-        vision.predictions[0].score < 0.25) return true;
+        vision.predictions[0].score < 0.5) return true;
     return false;
   }
 

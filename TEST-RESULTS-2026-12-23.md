@@ -137,3 +137,22 @@ All test data is fictional/anonymised — no personal medical data.
   23 scenarios passed (1 new). Local HTTP smoke: index 200.
 - Manual/device (not faked): iPhone retest of chat Sources list,
   proposal approve/reject on upload + meal flows, layout above tab bar.
+
+## Addendum — 24 Dec 2026: Indian-food head v2 integrated
+
+- `indian-food-head-v2.json` (19,992 B, 28 classes) shipped with the app;
+  `food-vision.js` scores CLIP `image_embeds` with the temperature-
+  calibrated head and merges with zero-shot candidates (head-mapped
+  0.8·head+0.2·zero-shot; zero-shot-only 0.75·zero-shot).
+- Below 0.50 merged confidence: **no autofill, no proposal** — "🤔 Not
+  sure — pick one", top-3 chips + manual picker auto-expanded; tapping
+  a guess creates the approve/edit/reject proposal. At/above 0.50 the
+  autofilled meal is still only a proposal until approved.
+- 11 foods added to the nutrition table so every head class maps
+  (dabeli, dhokla, kathi roll, kofta, naan, panipuri, vada pav, egg
+  curry, kulfi, rajma chawal, snack-mix); head `sabzi` → FOODS `sabji`.
+- Automated: `node tests.js` 58 passed (2 new), `node e2e-tests.js`
+  24 scenarios passed (1 new); scorer parity vs prototype scorer
+  20/20 random vectors identical; local HTTP index/head 200.
+- Manual/device (not faked): iPhone photo identification accuracy on
+  home food, Not-sure flow, layout above bottom tab bar.

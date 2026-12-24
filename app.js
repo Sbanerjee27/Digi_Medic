@@ -704,15 +704,16 @@
       ${mealPhoto ? `<img class="meal-photo-preview" src="${mealPhoto.dataUrl}" alt="Meal photograph preview">
         <p class="muted small">${esc(mealPhoto.fileName)} · stored downscaled in this browser for the test build (Phase 2: encrypted object storage).</p>` : ""}
       <button class="btn" id="assess-meal" ${mealPhoto && !(mealVision && mealVision.status === "loading") ? "" : "disabled"}>${mealVision && mealVision.status === "loading" ? "🤖 Identifying food…" : "🤖 Identify food &amp; autofill"}</button>
-      <p class="muted small">Identification runs free, on your phone — an open CLIP vision model in your browser, no paid API, and your photo never leaves the device. First Assess downloads the model (~${FoodVision ? FoodVision.MODEL_DOWNLOAD_MB : 89} MB, one time, then cached; use Wi-Fi). Macros are approximate — edit portions/values if wrong.</p>
+      <p class="muted small">Identification runs free, on your phone — an open CLIP vision model plus a trained Indian-food model (28 dishes: roti, idli, dal, sabzi…) in your browser, no paid API, and your photo never leaves the device. Below 50% confidence it says “Not sure” instead of guessing. First Assess downloads the model (~${FoodVision ? FoodVision.MODEL_DOWNLOAD_MB : 89} MB, one time, then cached; use Wi-Fi). Macros are approximate — edit portions/values if wrong.</p>
       ${mealVision && mealVision.status === "loading" ? `<div class="notice" style="margin-top:10px">🤖 ${esc(mealVision.message || "Loading the free in-browser vision model…")}${mealVision.progress ? ` ${mealVision.progress}%` : ""}</div>` : ""}
       ${mealVision && mealVision.status === "failed" ? `<div class="notice" style="margin-top:10px">⚠️ ${esc(mealVision.message)}</div>` : ""}
-      ${mealVision && mealVision.status === "done" && mealVision.predictions && mealVision.predictions.length ? `<div class="notice" style="margin-top:10px">
-        <strong>Identified: ${esc(MealAgent.FOODS.find(f => f.id === mealVision.predictions[0].id).label)}</strong>
-        <span class="pill info">${Math.round(mealVision.predictions[0].score * 100)}% confidence${mealVision.predictions[0].score < 0.25 ? " — low, please check" : ""}</span><br>
-        <span class="muted small">Not right? Tap the correct one:</span>
-        <div class="food-chips compact" style="margin-top:6px">${mealVision.predictions.slice(0, 4).map(p => `<span class="food-chip ${mealItems[p.id] ? "selected" : ""}"><button type="button" data-prediction="${p.id}">${esc(MealAgent.FOODS.find(f => f.id === p.id).label.split(" (")[0])} · ${Math.round(p.score * 100)}%</button></span>`).join("")}</div>
-      </div>` : ""}
+      ${mealVision && mealVision.status === "done" && mealVision.predictions && mealVision.predictions.length ? (() => { const top = mealVision.predictions[0]; const sure = top.score >= (FoodVision ? FoodVision.REJECT_THRESHOLD : 0.5); const label = id => { const f = MealAgent.FOODS.find(x => x.id === id); return f ? f.label : id; }; return `<div class="notice" style="margin-top:10px">
+        ${sure ? `<strong>Identified: ${esc(label(top.id))}</strong>` : `<strong>🤔 Not sure — pick one</strong>`}
+        <span class="pill info">${Math.round(top.score * 100)}% confidence${sure ? "" : " — below 50%, nothing autofilled"}</span><br>
+        <span class="muted small">${sure ? "Not right? Tap the correct one:" : "Top guesses — tap the right one, or correct manually below. Nothing is logged until you approve."}</span>
+        <div class="food-chips compact" style="margin-top:6px">${mealVision.predictions.slice(0, 3).map(p => `<span class="food-chip ${mealItems[p.id] ? "selected" : ""}"><button type="button" data-prediction="${p.id}">${esc(label(p.id).split(" (")[0])} · ${Math.round(p.score * 100)}%</button></span>`).join("")}</div>
+        <p class="muted small" style="margin:6px 0 0">Indian-food model (28 dishes) + CLIP, on your phone — photo never leaves the device.</p>
+      </div>`; })() : ""}
       ${a && a.needsConfirmation ? `<div class="notice" style="margin-top:10px">${esc(a.message)}</div>` : ""}
       ${a && !a.needsConfirmation ? `<div class="notice proposal-banner" style="margin-top:10px">
         <span class="pill info">⏳ Proposed meal entry — not logged yet</span><br>
@@ -1006,14 +1007,24 @@
         });
         const top = predictions[0];
         const food = MealAgent.FOODS.find(f => f.id === top.id);
-        mealVision = { status: "done", predictions };
-        if (MealAgent.shouldAutoExpandManual(mealVision, null)) manualOpen = true;
-        mealItems = { [top.id]: 1 };
-        mealAssessment = MealAgent.assessMeal({
-          items: [{ id: top.id, portions: 1 }],
-          identified: { id: top.id, label: food.label, score: top.score, confidenceLabel: FoodVision.confidenceLabel(top.score) },
-          predictions
-        });
+        mealVision = { status: "done", predictions, headLoaded: predictions.headLoaded !== false };
+        if (top.score >= FoodVision.REJECT_THRESHOLD && food) {
+          /* Confident: autofill a PROPOSAL only — approve/edit/reject
+             before anything is logged. */
+          mealItems = { [top.id]: 1 };
+          mealAssessment = MealAgent.assessMeal({
+            items: [{ id: top.id, portions: 1 }],
+            identified: { id: top.id, label: food.label, score: top.score, confidenceLabel: FoodVision.confidenceLabel(top.score) },
+            predictions
+          });
+        } else {
+          /* Below 0.50: no autofill, no proposal. Show top-3 + manual
+             picker; tapping a guess creates the proposal. */
+          mealItems = {};
+          manualOpen = true;
+          mealAssessment = { needsConfirmation: true,
+            message: "Not sure about this photo (below 50% confidence), so nothing was autofilled or logged. Tap the correct guess above or pick items manually, then approve the proposal." };
+        }
       } catch (err) {
         // Honest fallback: manual chips, never a fake identification.
         mealVision = { status: "failed", message: "The in-browser vision model couldn't load (offline or unsupported browser), so I can't identify this photo right now. Tap the items you can see below and I'll calculate the macros — or reconnect and tap Identify again." };
