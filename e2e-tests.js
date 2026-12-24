@@ -339,6 +339,11 @@ scenario("Meals", "indian head v2: shipped, merged, below-0.50 no-autofill journ
   for (const marker of ["Not sure — pick one", "below 50%, nothing autofilled",
     "REJECT_THRESHOLD", "predictions.slice(0, 3)", "Indian-food model (28 dishes)"])
     assert.ok(app.includes(marker), marker);
+  // Photo picker must offer library/files, not force camera (iPhone bug 24 Dec)
+  assert.ok(app.includes('id="meal-photo" accept="image/*" class="visually-hidden-file"'),
+    "choose-from-photos input must have no capture attribute");
+  assert.ok(app.includes('id="meal-photo-camera" accept="image/*" capture="environment"'));
+  assert.ok(app.includes("Choose from Photos / Files") && app.includes("Take photo"));
   const fv = fs.readFileSync(path.join(__dirname, "food-vision.js"), "utf8");
   assert.ok(fv.includes("indian-food-head-v2.json") && fv.includes("mergePredictions"));
 });

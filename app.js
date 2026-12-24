@@ -700,7 +700,13 @@
     return `<div class="card"><h2>📷 Meal photo agent</h2>
       <p class="muted">Add a photograph of your meal. The agent identifies the food from the photo, autofills approximate carbs/protein, and writes a recommendation if the meal is not ideal for your peaks-below-200 target.</p>
       <label>Meal photograph</label>
-      <input type="file" id="meal-photo" accept="image/*" capture="environment">
+      <div class="photo-pick-row">
+        <label class="btn secondary photo-pick" for="meal-photo-camera">📸 Take photo</label>
+        <input type="file" id="meal-photo-camera" accept="image/*" capture="environment" class="visually-hidden-file">
+        <label class="btn secondary photo-pick" for="meal-photo">🖼️ Choose from Photos / Files</label>
+        <input type="file" id="meal-photo" accept="image/*" class="visually-hidden-file">
+      </div>
+      <p class="muted small">Take a new photo, or choose an existing picture from your photo library or Files.</p>
       ${mealPhoto ? `<img class="meal-photo-preview" src="${mealPhoto.dataUrl}" alt="Meal photograph preview">
         <p class="muted small">${esc(mealPhoto.fileName)} · stored downscaled in this browser for the test build (Phase 2: encrypted object storage).</p>` : ""}
       <button class="btn" id="assess-meal" ${mealPhoto && !(mealVision && mealVision.status === "loading") ? "" : "disabled"}>${mealVision && mealVision.status === "loading" ? "🤖 Identifying food…" : "🤖 Identify food &amp; autofill"}</button>
@@ -928,9 +934,8 @@
       audit("Patient", "Added manually entered values");
       manualEntry = false; uploadError = ""; saveCurrent(); tab = "dashboard"; render();
     };
-    const mealPhotoInput = document.getElementById("meal-photo");
-    if (mealPhotoInput) mealPhotoInput.onchange = () => {
-      const file = mealPhotoInput.files[0];
+    const onMealPhotoChosen = (input) => () => {
+      const file = input.files[0];
       if (!file) return;
       // Filename hints pre-select items (low confidence, user confirms).
       MealAgent.itemsFromFilename(file.name).forEach(it => { if (!mealItems[it.id]) mealItems[it.id] = it.portions; });
@@ -954,6 +959,10 @@
       };
       reader.readAsDataURL(file);
     };
+    ["meal-photo", "meal-photo-camera"].forEach(id => {
+      const input = document.getElementById(id);
+      if (input) input.onchange = onMealPhotoChosen(input);
+    });
     const rerenderKeepScroll = () => { const y = window.scrollY; render(); window.scrollTo(0, y); };
     const mealManualToggle = document.getElementById("meal-manual-toggle");
     if (mealManualToggle) mealManualToggle.onclick = () => { manualOpen = !manualOpen; rerenderKeepScroll(); };

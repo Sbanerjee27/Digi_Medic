@@ -154,3 +154,8 @@ button:disabled{opacity:.45}
 .chat-sources li{margin:3px 0;word-break:break-word}
 .chat-source-line{color:var(--muted)}
 @media(max-width:700px){.chat-sources{font-size:12px}}
+
+/* Meal photo picker: Take photo vs Choose from Photos/Files (24 Dec 2026) */
+.photo-pick-row{display:flex;gap:10px;flex-wrap:wrap;margin:6px 0}
+.photo-pick{flex:1 1 150px;display:flex;align-items:center;justify-content:center;text-align:center;cursor:pointer}
+.visually-hidden-file{position:absolute;width:1px;height:1px;opacity:0;overflow:hidden}
