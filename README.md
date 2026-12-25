@@ -104,15 +104,15 @@ Or just open `index.html` in a browser.
    model (`Xenova/clip-vit-base-patch32`, MIT-licensed weights) runs
    **entirely in your browser** (Transformers.js + ONNX Runtime Web/WASM),
    identifies the food from the photo itself. A **trained Indian-food
-   head** (`indian-food-head-v2.json`, ~20 KB, 28 classes — roti,
-   paratha, idli, sabzi, dal, egg curry, snack-mix/nimki-style, sweets…)
-   scores the same CLIP embedding (held-out web-photo top-1 89.7%,
-   top-3 97.2%; home/thali photos will score lower), merged with CLIP
+   head** (`indian-food-head-v3.json`, ~47 KB, 66 classes — thukpa, momo,
+   roti, idli, sabzi, dal, pizza, burger, popcorn, maggi, sweets…)
+   scores the same CLIP embedding (held-out web-photo top-1 80.6%,
+   top-3 92.8% (more, harder classes than v2's 28); home/thali photos will score lower), merged with CLIP
    zero-shot candidates for foods the head lacks (rice, egg, fruit…).
-   **Below 50% merged confidence it does not autofill** — it shows
+   **Below 60% merged confidence it does not autofill** — it shows
    “🤔 Not sure — pick one” with the top-3 guesses plus the manual
    picker, and nothing is logged until you approve the proposal.
-   At/above 50% it autofills approximate
+   At/above 60% it autofills approximate
    carbs/protein/calories/fat/fibre plus a **recommendation** when the
    meal is not ideal (high carb load, low protein/fibre, refined/sugary
    items) — practical portion/pairing/walk/swap advice, never insulin or
@@ -139,7 +139,7 @@ Or just open `index.html` in a browser.
    no photo bytes, nothing uploaded). Accuracy is measured only against
    the dish you finally approve/correct: overall top-1/top-3 accuracy,
    mean confidence, calibration gap (accuracy − confidence), accuracy
-   by confidence bucket (below 50%, 50–60 … 90–100%), per-dish
+   by confidence bucket (below 60%, 60–70 … 90–100%), per-dish
    accuracy, top confusions and recent entries, with JSON/CSV export
    and a confirm-to-clear button. Pending/rejected entries are counted
    but never scored; a fresh log is honestly empty. The **latest

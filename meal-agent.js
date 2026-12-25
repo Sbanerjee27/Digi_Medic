@@ -77,6 +77,30 @@
     { id: "egg-curry", label: "Egg curry (1 cup)", category: "Protein",         carbs: 8,  protein: 13, calories: 220, fat: 16, fibre: 2 },
     { id: "kulfi", label: "Kulfi (1)", category: "Snacks & sweets",              carbs: 28, protein: 5,  calories: 240, fat: 12, fibre: 0, sugary: true },
     { id: "rajma-chawal", label: "Rajma chawal (1 plate)", category: "Meals & mains", carbs: 70, protein: 14, calories: 520, fat: 10, fibre: 11 },
+    { id: "thukpa", label: "Thukpa (1 bowl)", category: "Meals & mains", carbs: 45, protein: 15, calories: 380, fat: 10, fibre: 4 },
+    { id: "fried-rice", label: "Fried rice (1 plate)", category: "Meals & mains", carbs: 60, protein: 9, calories: 450, fat: 14, fibre: 3, refined: true },
+    { id: "omelette", label: "Omelette (2 eggs)", category: "Protein", carbs: 2, protein: 12, calories: 180, fat: 14, fibre: 0 },
+    { id: "puri", label: "Puri (2)", category: "Staples", carbs: 30, protein: 4, calories: 260, fat: 14, fibre: 2, refined: true },
+    { id: "chicken-curry", label: "Chicken curry (1 cup)", category: "Meals & mains", carbs: 8, protein: 24, calories: 300, fat: 18, fibre: 2 },
+    { id: "fish-curry", label: "Fish curry (1 cup)", category: "Meals & mains", carbs: 6, protein: 22, calories: 260, fat: 15, fibre: 2 },
+    { id: "chaat", label: "Chaat (1 plate)", category: "Snacks & sweets", carbs: 45, protein: 7, calories: 350, fat: 14, fibre: 6, refined: true },
+    { id: "sandwich", label: "Sandwich (1)", category: "Meals & mains", carbs: 35, protein: 10, calories: 320, fat: 12, fibre: 3, refined: true },
+    { id: "pasta", label: "Pasta (1 plate)", category: "Meals & mains", carbs: 60, protein: 12, calories: 480, fat: 16, fibre: 5, refined: true },
+    { id: "fruit", label: "Fruit (1 serving)", category: "Vegetables, fruit & dairy", carbs: 20, protein: 1, calories: 90, fat: 0, fibre: 3 },
+    { id: "tea", label: "Tea, unsweetened (1 cup)", category: "Snacks & sweets", carbs: 2, protein: 1, calories: 20, fat: 1, fibre: 0 },
+    { id: "coffee", label: "Coffee (1 cup)", category: "Snacks & sweets", carbs: 4, protein: 1, calories: 40, fat: 1, fibre: 0 },
+    { id: "soup", label: "Soup (1 bowl)", category: "Meals & mains", carbs: 18, protein: 6, calories: 150, fat: 5, fibre: 3 },
+    { id: "sweets", label: "Sweets / mishti (2 pieces)", category: "Snacks & sweets", carbs: 35, protein: 4, calories: 280, fat: 12, fibre: 1, sugary: true },
+    { id: "kebab", label: "Kebab (4 pieces)", category: "Protein", carbs: 6, protein: 22, calories: 280, fat: 18, fibre: 1 },
+    { id: "thali", label: "Thali (1 plate)", category: "Meals & mains", carbs: 80, protein: 20, calories: 700, fat: 25, fibre: 10 },
+    { id: "uttapam", label: "Uttapam (1)", category: "Breakfast", carbs: 40, protein: 6, calories: 280, fat: 9, fibre: 3 },
+    { id: "misal-pav", label: "Misal pav (1 plate)", category: "Meals & mains", carbs: 55, protein: 12, calories: 450, fat: 18, fibre: 8, refined: true },
+    { id: "chaas", label: "Chaas (1 glass)", category: "Vegetables, fruit & dairy", carbs: 6, protein: 3, calories: 60, fat: 2, fibre: 0 },
+    { id: "falooda", label: "Falooda (1 glass)", category: "Snacks & sweets", carbs: 45, protein: 6, calories: 320, fat: 8, fibre: 2, sugary: true },
+    { id: "popcorn", label: "Popcorn (3 cups)", category: "Snacks & sweets", carbs: 18, protein: 3, calories: 130, fat: 6, fibre: 4 },
+    { id: "chocolate", label: "Chocolate (40 g)", category: "Snacks & sweets", carbs: 24, protein: 3, calories: 220, fat: 13, fibre: 3, sugary: true },
+    { id: "biscuit", label: "Biscuits/cookies (4)", category: "Snacks & sweets", carbs: 28, protein: 3, calories: 200, fat: 9, fibre: 1, refined: true, sugary: true },
+    { id: "maggi", label: "Maggi / instant noodles (1 pack)", category: "Meals & mains", carbs: 52, protein: 8, calories: 400, fat: 16, fibre: 3, refined: true },
     { id: "snack-mix", label: "Snack mix / nimki-style (30 g)", category: "Snacks & sweets", carbs: 18, protein: 3, calories: 160, fat: 9, fibre: 2, refined: true }
   ];
 
@@ -105,14 +129,14 @@
 
   /* The manual picker stays collapsed by default; it auto-expands only
      when the agent needs the user's help: identification failed, came back
-     below the 0.50 autofill threshold ("Not sure — pick one"), or the
+     below the 0.60 autofill threshold ("Not sure — pick one"), or the
      assessment needs confirmation. */
   function shouldAutoExpandManual(vision, assessment) {
     if (assessment && assessment.needsConfirmation) return true;
     if (!vision) return false;
     if (vision.status === "failed") return true;
     if (vision.status === "done" && vision.predictions && vision.predictions.length &&
-        vision.predictions[0].score < 0.5) return true;
+        vision.predictions[0].score < 0.6) return true;
     return false;
   }
 

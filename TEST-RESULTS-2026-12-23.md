@@ -189,3 +189,15 @@ All test data is fictional/anonymised — no personal medical data.
 - Automated: `node tests.js` 61 passed (1 new), `node e2e-tests.js`
   25 scenarios passed. Version v2026.12.24-5.
 - Manual/device (not faked): iPhone layout of latest-parameters card.
+
+## Addendum — 25 Dec 2026: meal head v3 (66 classes) integrated
+
+- Head v3 (66 classes: v2's 28 + thukpa/momo/noodles/rice/egg/curries/
+  chaat/sandwich/pasta/soup/thali/pizza + burger/popcorn/fries/cake/
+  ice-cream/chocolate/biscuit/bread/maggi; roll merged into kathiroll,
+  mishti-doi into sweets). Held-out web-photo top-1 80.6%, top-3 92.8%.
+- Autofill threshold raised 0.50 -> 0.60; accuracy buckets now
+  below-60 / 60-70 / 70-80 / 80-90 / 90-100. Suro's thukpa photo:
+  sabzi 44.1%, soup 26.6%, thukpa 14.4% — unsure, no wrong autofill.
+- 61 unit tests + 25 e2e scenarios passed. Version v2026.12.25-1.
+  iPhone layout not device-tested by Buddy.

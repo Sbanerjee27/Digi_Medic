@@ -15,8 +15,7 @@
   var PREFIX = "digi-medic-model-log-v1:";
   var MAX_ENTRIES = 500; // oldest dropped beyond this (phone storage)
   var BUCKETS = [
-    { id: "lt50", label: "Below 50% (unsure)", min: 0, max: 0.5 },
-    { id: "50-60", label: "50–60%", min: 0.5, max: 0.6 },
+    { id: "lt60", label: "Below 60% (unsure)", min: 0, max: 0.6 },
     { id: "60-70", label: "60–70%", min: 0.6, max: 0.7 },
     { id: "70-80", label: "70–80%", min: 0.7, max: 0.8 },
     { id: "80-90", label: "80–90%", min: 0.8, max: 0.9 },
@@ -69,7 +68,7 @@
       zeroScore: top ? top.zeroScore : null,
       source: top ? top.source : null,
       top3: preds,
-      unsure: top ? top.score < 0.5 : true,
+      unsure: top ? top.score < 0.6 : true,
       status: "pending", // pending | approved | corrected | rejected | failed
       finalId: null, finalItems: [],
       correctTop1: null, correctTop3: null,

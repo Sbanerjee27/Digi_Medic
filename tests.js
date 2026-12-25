@@ -390,7 +390,7 @@ check("manual picker auto-expands only on failure / low confidence / needs-confi
   assert.strictEqual(Meal.shouldAutoExpandManual({ status: "loading" }, null), false);
   assert.strictEqual(Meal.shouldAutoExpandManual({ status: "done", predictions: [{ id: "jalebi", score: 0.44 }] }, null), true);
   assert.strictEqual(Meal.shouldAutoExpandManual({ status: "done", predictions: [{ id: "jalebi", score: 0.25 }] }, null), true);
-  assert.strictEqual(Meal.shouldAutoExpandManual({ status: "done", predictions: [{ id: "jalebi", score: 0.5 }] }, null), false);
+  assert.strictEqual(Meal.shouldAutoExpandManual({ status: "done", predictions: [{ id: "jalebi", score: 0.65 }] }, null), false);
   assert.strictEqual(Meal.shouldAutoExpandManual({ status: "done", predictions: [{ id: "jalebi", score: 0.18 }] }, null), true);
   assert.strictEqual(Meal.shouldAutoExpandManual({ status: "failed" }, null), true);
   assert.strictEqual(Meal.shouldAutoExpandManual(null, { needsConfirmation: true }), true);
@@ -723,21 +723,21 @@ check("dashboard summary carries source citations", () => {
   assert.ok(lines.includes("meal log"));
 });
 
-check("indian-food head v2: shipped JSON, 28 classes, all map to foods, calibrated probs", () => {
+check("indian-food head v3: shipped JSON, 66 classes, all map to foods, calibrated probs", () => {
   const fs = require("fs");
-  const head = JSON.parse(fs.readFileSync(__dirname + "/indian-food-head-v2.json", "utf8"));
-  assert.strictEqual(head.classes.length, 28);
+  const head = JSON.parse(fs.readFileSync(__dirname + "/indian-food-head-v3.json", "utf8"));
+  assert.strictEqual(head.classes.length, 66);
   assert.strictEqual(head.dim, FoodVision.EMBED_DIM);
   const ids = new Set(Meal.FOODS.map(f => f.id));
   for (const c of head.classes) assert.ok(ids.has(FoodVision.HEAD_CLASS_MAP[c]), c);
-  for (const c of ["roti", "paratha", "idli", "sabzi", "egg-curry", "snack-mix"])
+  for (const c of ["roti", "thukpa", "pizza", "burger", "popcorn", "maggi-instant-noodles"])
     assert.ok(head.classes.includes(c), c);
   const preds = FoodVision.scoreWithHead(new Array(512).fill(0.01), head);
-  assert.strictEqual(preds.length, 28);
+  assert.strictEqual(preds.length, 66);
   assert.ok(Math.abs(preds.reduce((a, p) => a + p.score, 0) - 1) < 1e-6);
   assert.ok(preds[0].score >= preds[1].score && preds[1].score >= preds[2].score);
 });
-check("merge: confident head autofills, low confidence below 0.50, zero-shot-only rice can win", () => {
+check("merge: confident head autofills, low confidence below 0.60, zero-shot-only rice can win", () => {
   const zero = [{ id: "roti", score: 0.3 }, { id: "rice", score: 0.05 }, { id: "dal", score: 0.01 }];
   const merged = FoodVision.mergePredictions(zero,
     [{ id: "roti", score: 0.9 }, { id: "paratha", score: 0.06 }, { id: "naan", score: 0.02 }]);
@@ -751,8 +751,8 @@ check("merge: confident head autofills, low confidence below 0.50, zero-shot-onl
     [{ id: "rice", score: 0.95 }, { id: "roti", score: 0.02 }],
     [{ id: "rajma-chawal", score: 0.4 }, { id: "khichdi", score: 0.3 }]);
   assert.strictEqual(rice[0].id, "rice");
-  assert.ok(rice[0].score >= 0.5);
-  assert.strictEqual(FoodVision.REJECT_THRESHOLD, 0.5);
+  assert.ok(rice[0].score >= 0.6);
+  assert.strictEqual(FoodVision.REJECT_THRESHOLD, 0.6);
 });
 
 check("model log: empty log is honest (null accuracy, no fake data)", () => {
@@ -761,7 +761,7 @@ check("model log: empty log is honest (null accuracy, no fake data)", () => {
   assert.strictEqual(s.top1Accuracy, null); assert.strictEqual(s.top3Accuracy, null);
   assert.strictEqual(s.calibrationGap, null);
   assert.ok(s.buckets.every(b => b.count === 0 && b.accuracy === null));
-  assert.strictEqual(s.buckets.length, 6); // below-50 + 50-60..90-100
+  assert.strictEqual(s.buckets.length, 5); // below-60 + 60-70..90-100
 });
 check("model log: approve/correct/reject/pending scoring + buckets + calibration", () => {
   const storage = memStorage();
@@ -778,7 +778,7 @@ check("model log: approve/correct/reject/pending scoring + buckets + calibration
   const f2 = ModelLog.finalizeEntry(email, e2.id, ["paratha"], storage);
   assert.strictEqual(f2.status, "corrected");
   assert.strictEqual(f2.correctTop1, false); assert.strictEqual(f2.correctTop3, true);
-  // 3: unsure 40% idli, corrected to idli via top-3 tap (below-50 bucket, correct)
+  // 3: unsure 40% idli, corrected to idli via top-3 tap (below-60 bucket, correct)
   const e3 = ModelLog.addEntry(email, ModelLog.makeEntry(
     [pred("dosa", 0.4, 0.45, 0.2), pred("idli", 0.35, 0.4, 0.15)], { fileName: "03-idli.jpg" }), storage);
   assert.strictEqual(e3.unsure, true);
@@ -799,7 +799,7 @@ check("model log: approve/correct/reject/pending scoring + buckets + calibration
   const b8090 = s.buckets.find(b => b.id === "80-90");
   assert.strictEqual(b8090.count, 1); assert.strictEqual(b8090.accuracy, 0);
   assert.ok(b8090.calibrationGap < -0.8, "over-confident bucket has negative gap");
-  const blt50 = s.buckets.find(b => b.id === "lt50");
+  const blt50 = s.buckets.find(b => b.id === "lt60");
   assert.strictEqual(blt50.count, 1); assert.strictEqual(blt50.correct, 0);
   const roti = s.perDish.find(d => d.id === "roti");
   assert.strictEqual(roti.count, 2); assert.strictEqual(roti.correct, 1); assert.strictEqual(roti.accuracy, 0.5);
@@ -816,7 +816,7 @@ check("model log: latest parameters + hypothetical approve vs correct (pending u
   const email = "latest@example.com";
   const pred = (id, score, head, zero) => ({ id, score, headScore: head, zeroScore: zero, source: "indian-head+clip" });
   assert.strictEqual(ModelLog.bucketFor(0.85).id, "80-90");
-  assert.strictEqual(ModelLog.bucketFor(0.49).id, "lt50");
+  assert.strictEqual(ModelLog.bucketFor(0.49).id, "lt60");
   assert.strictEqual(ModelLog.bucketFor(1).id, "90-100");
   assert.strictEqual(ModelLog.bucketFor(null), null);
   // One scored correct entry as base, then a pending 85% entry.

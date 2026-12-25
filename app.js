@@ -350,7 +350,7 @@
       ? `<span class="user-chip">${session.picture ? `<img src="${esc(session.picture)}" alt="" referrerpolicy="no-referrer">` : ""}<span>${esc(session.name)}<br><small>${esc(session.email)} · ${esc(role || "")}</small></span></span>`
       : `<span class="user-chip"><span>Test entry<br><small>${esc(role)} · seed demo</small></span></span>`;
     app.innerHTML = `
-    <header class="topbar"><div><h1>🩺 Digi Medic</h1><div class="sub">${esc(title)} · test build · v2026.12.24-5</div></div>
+    <header class="topbar"><div><h1>🩺 Digi Medic</h1><div class="sub">${esc(title)} · test build · v2026.12.25-1</div></div>
       <div class="row">${userChip}<button class="btn secondary" id="signout">Sign out</button></div></header>
     <main class="wrap">
       <div class="banner">🧪 Test mode — data stays in this browser, separate per account. Not for real medical records yet.</div>
@@ -721,7 +721,7 @@
     const gap = x => x === null || x === undefined ? "—" : (x >= 0 ? "+" : "") + Math.round(x * 100) + " pts";
     const entryParams = e => {
       const b = ModelLog.bucketFor(e.confidence);
-      return `Predicted <strong>${esc(label(e.predictedId))}</strong> · confidence <strong>${pct(e.confidence)}</strong>${e.unsure ? " (unsure, below 50%)" : ""} · bucket <strong>${b ? esc(b.label) : "—"}</strong><br>
+      return `Predicted <strong>${esc(label(e.predictedId))}</strong> · confidence <strong>${pct(e.confidence)}</strong>${e.unsure ? " (unsure, below 60%)" : ""} · bucket <strong>${b ? esc(b.label) : "—"}</strong><br>
       Top-3: ${(e.top3 || []).map(p => esc(label(p.id)) + " " + pct(p.score)).join(", ") || "—"}<br>
       Indian-head ${pct(e.headScore)} · CLIP zero-shot ${pct(e.zeroScore)} · source: ${esc(e.source || "—")}${e.headLoaded === false ? " (Indian head not loaded)" : ""}<br>
       Status: ${esc(e.status)}${e.finalId ? " · final: " + esc(label(e.finalId)) + (e.correctTop1 ? " ✅ top-1 correct" : e.correctTop3 ? " ◐ in top-3" : " ❌ missed top-3") : e.status === "pending" ? " · not scored yet — parameters above are already final, only correctness waits on your approve/correct" : e.status === "rejected" ? " · not scored" : ""}`;
@@ -754,7 +754,7 @@
         <div><strong>${pct(s.top3Accuracy)}</strong><span>top-3 accuracy (${s.top3Correct}/${s.scored})</span></div>
         <div><strong>${pct(s.meanConfidence)}</strong><span>mean confidence</span></div>
         <div><strong>${s.calibrationGap === null ? "—" : (s.calibrationGap >= 0 ? "+" : "") + Math.round(s.calibrationGap * 100) + " pts"}</strong><span>calibration gap (accuracy − confidence)</span></div>
-        <div><strong>${s.unsure}</strong><span>unsure (&lt;50%) scored</span></div>
+        <div><strong>${s.unsure}</strong><span>unsure (&lt;60%) scored</span></div>
       </div>
       <p class="muted small">${s.total} identification(s) logged · ${s.pending} pending your approval · ${s.rejected} rejected · ${s.failed} failed to load. Calibration: if 80% confidence is right about 80% of the time, the gap is near 0; negative means over-confident, positive under-confident.</p>
       <h4>Accuracy by confidence bucket</h4>
@@ -797,15 +797,15 @@
       ${mealPhoto ? `<img class="meal-photo-preview" src="${mealPhoto.dataUrl}" alt="Meal photograph preview">
         <p class="muted small">${esc(mealPhoto.fileName)} · stored downscaled in this browser for the test build (Phase 2: encrypted object storage).</p>` : ""}
       <button class="btn" id="assess-meal" ${mealPhoto && !(mealVision && mealVision.status === "loading") ? "" : "disabled"}>${mealVision && mealVision.status === "loading" ? "🤖 Identifying food…" : "🤖 Identify food &amp; autofill"}</button>
-      <p class="muted small">Identification runs free, on your phone — an open CLIP vision model plus a trained Indian-food model (28 dishes: roti, idli, dal, sabzi…) in your browser, no paid API, and your photo never leaves the device. Below 50% confidence it says “Not sure” instead of guessing. First Assess downloads the model (~${FoodVision ? FoodVision.MODEL_DOWNLOAD_MB : 89} MB, one time, then cached; use Wi-Fi). Macros are approximate — edit portions/values if wrong.</p>
+      <p class="muted small">Identification runs free, on your phone — an open CLIP vision model plus a trained Indian-food model (66 dishes: thukpa, momo, pizza, burger, popcorn…) in your browser, no paid API, and your photo never leaves the device. Below 60% confidence it says “Not sure” instead of guessing. First Assess downloads the model (~${FoodVision ? FoodVision.MODEL_DOWNLOAD_MB : 89} MB, one time, then cached; use Wi-Fi). Macros are approximate — edit portions/values if wrong.</p>
       ${mealVision && mealVision.status === "loading" ? `<div class="notice" style="margin-top:10px">🤖 ${esc(mealVision.message || "Loading the free in-browser vision model…")}${mealVision.progress ? ` ${mealVision.progress}%` : ""}</div>` : ""}
       ${mealVision && mealVision.status === "failed" ? `<div class="notice" style="margin-top:10px">⚠️ ${esc(mealVision.message)}</div>` : ""}
-      ${mealVision && mealVision.status === "done" && mealVision.predictions && mealVision.predictions.length ? (() => { const top = mealVision.predictions[0]; const sure = top.score >= (FoodVision ? FoodVision.REJECT_THRESHOLD : 0.5); const label = id => { const f = MealAgent.FOODS.find(x => x.id === id); return f ? f.label : id; }; return `<div class="notice" style="margin-top:10px">
+      ${mealVision && mealVision.status === "done" && mealVision.predictions && mealVision.predictions.length ? (() => { const top = mealVision.predictions[0]; const sure = top.score >= (FoodVision ? FoodVision.REJECT_THRESHOLD : 0.6); const label = id => { const f = MealAgent.FOODS.find(x => x.id === id); return f ? f.label : id; }; return `<div class="notice" style="margin-top:10px">
         ${sure ? `<strong>Identified: ${esc(label(top.id))}</strong>` : `<strong>🤔 Not sure — pick one</strong>`}
-        <span class="pill info">${Math.round(top.score * 100)}% confidence${sure ? "" : " — below 50%, nothing autofilled"}</span><br>
+        <span class="pill info">${Math.round(top.score * 100)}% confidence${sure ? "" : " — below 60%, nothing autofilled"}</span><br>
         <span class="muted small">${sure ? "Not right? Tap the correct one:" : "Top guesses — tap the right one, or correct manually below. Nothing is logged until you approve."}</span>
         <div class="food-chips compact" style="margin-top:6px">${mealVision.predictions.slice(0, 3).map(p => `<span class="food-chip ${mealItems[p.id] ? "selected" : ""}"><button type="button" data-prediction="${p.id}">${esc(label(p.id).split(" (")[0])} · ${Math.round(p.score * 100)}%</button></span>`).join("")}</div>
-        <p class="muted small" style="margin:6px 0 0">Indian-food model (28 dishes) + CLIP, on your phone — photo never leaves the device.</p>
+        <p class="muted small" style="margin:6px 0 0">Indian-food model (66 dishes) + CLIP, on your phone — photo never leaves the device.</p>
       </div>`; })() : ""}
       ${modelLogPanelHtml()}
       ${a && a.needsConfirmation ? `<div class="notice" style="margin-top:10px">${esc(a.message)}</div>` : ""}
@@ -1144,12 +1144,12 @@
             predictions
           });
         } else {
-          /* Below 0.50: no autofill, no proposal. Show top-3 + manual
+          /* Below 0.60: no autofill, no proposal. Show top-3 + manual
              picker; tapping a guess creates the proposal. */
           mealItems = {};
           manualOpen = true;
           mealAssessment = { needsConfirmation: true,
-            message: "Not sure about this photo (below 50% confidence), so nothing was autofilled or logged. Tap the correct guess above or pick items manually, then approve the proposal." };
+            message: "Not sure about this photo (below 60% confidence), so nothing was autofilled or logged. Tap the correct guess above or pick items manually, then approve the proposal." };
         }
       } catch (err) {
         // Honest fallback: manual chips, never a fake identification.

@@ -17,14 +17,13 @@
  * If the model cannot load (offline, old browser), the app falls back
  * honestly to manual item chips — never a fake identification.
  *
- * INDIAN-FOOD HEAD (v2, 24 Dec 2026): a small trained classifier head
- * (indian-food-head-v2.json, ~20 KB int8, 28 Indian classes) sits on the
- * same CLIP image embedding — no extra encoder download, photo still
- * never leaves the device, free for lifetime. Held-out web-photo test:
- * top-1 89.7%, top-3 97.2%; home/thali photos will score lower. Head
- * probabilities are temperature-calibrated; merged confidence below
- * 0.50 means NO autofill — UI shows top-3 + manual picker ("Not sure —
- * pick one") and nothing is logged until the patient approves.
+ * INDIAN-FOOD HEAD (v3, 25 Dec 2026): trained classifier head
+ * (indian-food-head-v3.json, ~47 KB int8, 66 classes incl. thukpa, momo,
+ * pizza, burger, popcorn, maggi) on same CLIP embedding — no extra
+ * encoder download, photo never leaves device, free for lifetime.
+ * Held-out web-photo test: top-1 80.6%, top-3 92.8%; home photos lower.
+ * Merged confidence below 0.60 means NO autofill — top-3 + manual
+ * picker ("Not sure — pick one"), nothing logged until patient approves.
  */
 (function (global) {
   "use strict";
@@ -143,20 +142,77 @@
     }).sort(function (a, b) { return b.score - a.score; });
   }
 
-  /* ---- Trained Indian-food head (v2) ---- */
-  var HEAD_MODEL_URL = "indian-food-head-v2.json?v=20261224-5";
-  var REJECT_THRESHOLD = 0.5; // below this merged confidence: no autofill
+  /* ---- Trained Indian-food head (v3) ---- */
+  var HEAD_MODEL_URL = "indian-food-head-v3.json?v=20261225-1";
+  var REJECT_THRESHOLD = 0.6; // below this merged confidence: no autofill
   /* Head class -> meal-agent FOODS id (every target exists in FOODS). */
   var HEAD_CLASS_MAP = {
-    "biryani": "biryani", "cholebhature": "chole", "dabeli": "dabeli",
-    "dal": "dal", "dhokla": "dhokla", "dosa": "dosa", "jalebi": "jalebi",
-    "kathiroll": "kathi-roll", "kofta": "kofta", "naan": "naan",
-    "pakora": "pakora", "paneer": "paneer", "panipuri": "panipuri",
-    "pavbhaji": "pav-bhaji", "vadapav": "vada-pav", "egg-curry": "egg-curry",
-    "gulab-jamun": "gulab-jamun", "idli": "idli", "khichdi": "khichdi",
-    "kulfi": "kulfi", "paratha": "paratha", "poha": "poha",
-    "rajma-chawal": "rajma-chawal", "rasgulla": "rasgulla", "roti": "roti",
-    "sabzi": "sabji", "samosa": "samosa", "snack-mix": "snack-mix"
+    "biryani": "biryani",
+    "boiled-egg": "egg",
+    "chaas": "chaas",
+    "chaat": "chaat",
+    "chicken-curry": "chicken-curry",
+    "chole": "chole",
+    "cholebhature": "chole",
+    "coffee": "coffee",
+    "dabeli": "dabeli",
+    "dhokla": "dhokla",
+    "dosa": "dosa",
+    "egg-curry": "egg-curry",
+    "falooda": "falooda",
+    "fish-curry": "fish-curry",
+    "fried-rice": "fried-rice",
+    "fruit": "fruit",
+    "gulab-jamun": "gulab-jamun",
+    "idli": "idli",
+    "jalebi": "jalebi",
+    "kebab": "kebab",
+    "khichdi": "khichdi",
+    "kulfi": "kulfi",
+    "medu-vada": "vada",
+    "misal-pav": "misal-pav",
+    "momo": "momos",
+    "naan": "naan",
+    "noodles": "noodles",
+    "omelette": "omelette",
+    "paneer": "paneer",
+    "panipuri": "panipuri",
+    "paratha": "paratha",
+    "pasta": "pasta",
+    "pavbhaji": "pav-bhaji",
+    "pizza": "pizza",
+    "plain-rice": "rice",
+    "poha": "poha",
+    "puri": "puri",
+    "rajma": "rajma",
+    "rajma-chawal": "rajma-chawal",
+    "rasgulla": "rasgulla",
+    "roti": "roti",
+    "sabzi": "sabji",
+    "salad": "salad",
+    "samosa": "samosa",
+    "sandwich": "sandwich",
+    "snack-mix": "snack-mix",
+    "soup": "soup",
+    "sweets": "sweets",
+    "tea": "tea",
+    "thali": "thali",
+    "thukpa": "thukpa",
+    "uttapam": "uttapam",
+    "vadapav": "vada-pav",
+    "dal": "dal",
+    "kathiroll": "kathi-roll",
+    "kofta": "kofta",
+    "pakora": "pakora",
+    "burger": "burger",
+    "popcorn": "popcorn",
+    "fries": "fries",
+    "cake-pastry": "cake",
+    "ice-cream": "ice-cream",
+    "chocolate": "chocolate",
+    "biscuit-cookie": "biscuit",
+    "bread-toast": "bread",
+    "maggi-instant-noodles": "maggi"
   };
 
   /* imageVector (512-d CLIP image_embeds) + parsed head JSON ->
@@ -187,7 +243,7 @@
     }).sort(function (a, b) { return b.score - a.score; });
   }
 
-  /* Merge head predictions (calibrated, 28 Indian classes) with
+  /* Merge head predictions (calibrated, 66 classes) with
      zero-shot candidates (42 foods, incl. rice/egg/fruit the head
      lacks). Merged confidence: head-mapped foods 0.8*head +
      0.2*zero-shot (head is far more accurate on its classes;
@@ -233,7 +289,7 @@
   }
 
   function confidenceLabel(score) {
-    if (score >= 0.5) return "high";
+    if (score >= 0.6) return "high";
     if (score >= 0.25) return "medium";
     return "low";
   }
@@ -281,7 +337,7 @@
       return merged;
     } catch (err) {
       /* Head JSON unavailable (e.g. file://): zero-shot only, still
-         subject to the 0.50 no-autofill rule in the UI. */
+         subject to the 0.60 no-autofill rule in the UI. */
       var fallback = mergePredictions(zeroShot, []);
       fallback.headLoaded = false;
       return fallback;
