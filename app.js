@@ -36,7 +36,7 @@
   let mealItems = {}; // foodId -> portions (user-confirmed from photo)
   let mealAssessment = null; // MealAgent.assessMeal result (editable autofill)
   let mealVision = null; // {status:"loading"|"done"|"failed", progress, predictions, message}
-  let pendingModelLogId = null; // model-log entry awaiting approve/correct/reject
+  let pendingModelLogId = null; // current auto-logged model-log entry (edits mark corrected)
   let manualOpen = false; // "Correct manually" picker collapsed by default (chip-wall cleanup)
   let mealSearch = ""; // manual picker search filter
   let pendingDelete = null; // {kind:"reading"|"document"|"prescription"|"record", ...} — confirm modal
@@ -350,7 +350,7 @@
       ? `<span class="user-chip">${session.picture ? `<img src="${esc(session.picture)}" alt="" referrerpolicy="no-referrer">` : ""}<span>${esc(session.name)}<br><small>${esc(session.email)} · ${esc(role || "")}</small></span></span>`
       : `<span class="user-chip"><span>Test entry<br><small>${esc(role)} · seed demo</small></span></span>`;
     app.innerHTML = `
-    <header class="topbar"><div><h1>🩺 Digi Medic</h1><div class="sub">${esc(title)} · test build · v2026.12.25-1</div></div>
+    <header class="topbar"><div><h1>🩺 Digi Medic</h1><div class="sub">${esc(title)} · test build · v2026.12.25-2</div></div>
       <div class="row">${userChip}<button class="btn secondary" id="signout">Sign out</button></div></header>
     <main class="wrap">
       <div class="banner">🧪 Test mode — data stays in this browser, separate per account. Not for real medical records yet.</div>
@@ -697,91 +697,89 @@
     </div>`;
   }
 
-  /* Model accuracy vs confidence panel (24 Dec 2026): every
-     identification is logged on this device; accuracy is measured
-     only against dishes the patient approved/corrected. Pending,
-     rejected and failed entries are counted but never scored, and
-     an empty log shows an honest empty state — no fake data. */
-  function modelLogPanelHtml() {
+
+  /* ---- Meals (redesigned 25 Dec 2026): clean screen, no approval
+     gate. Upload -> Identify -> components + accuracy parameters
+     (always, immediately) -> Save meal. Manual food options stay
+     hidden behind "Add manually". Lab-report approval is untouched. */
+  const foodLabel = id => { const f = MealAgent.FOODS.find(x => x.id === id); return f ? f.label.split(" (")[0] : id; };
+  function refreshMealAssessment() {
+    const items = Object.keys(mealItems).filter(id => mealItems[id] > 0)
+      .map(id => ({ id, portions: mealItems[id] }));
+    mealAssessment = items.length
+      ? MealAgent.assessMeal({ items, userConfirmed: true }) : null;
+    return items;
+  }
+  function syncCorrection() {
+    if (ModelLog && stateOwner && pendingModelLogId)
+      ModelLog.updateComponents(stateOwner, pendingModelLogId,
+        Object.keys(mealItems).filter(id => mealItems[id] > 0));
+  }
+  function accuracyCardHtml() {
     if (!ModelLog || !stateOwner) return "";
     const entries = ModelLog.loadLog(stateOwner);
-    const s = ModelLog.summarize(entries);
+    const sum = ModelLog.summarize(entries);
     const pct = x => x === null || x === undefined ? "—" : Math.round(x * 100) + "%";
-    const label = id => { const f = MealAgent.FOODS.find(x => x.id === id); return f ? f.label.split(" (")[0] : (id || "—"); };
-    const bar = x => `<span class="mlog-bar"><span style="width:${x === null || x === undefined ? 0 : Math.round(x * 100)}%"></span></span>`;
-    const bucketRows = s.buckets.map(b => `<tr>
-      <td>${esc(b.label)}</td><td>${b.count}</td><td>${b.count ? b.correct + "/" + b.count : "—"}</td>
-      <td>${pct(b.accuracy)} ${bar(b.accuracy)}</td><td>${pct(b.meanConfidence)}</td>
-      <td>${b.calibrationGap === null ? "—" : (b.calibrationGap >= 0 ? "+" : "") + Math.round(b.calibrationGap * 100) + " pts"}</td></tr>`).join("");
-    const dishRows = s.perDish.slice(0, 12).map(d => `<tr>
-      <td>${esc(label(d.id))}</td><td>${d.correct}/${d.count}</td>
-      <td>${pct(d.accuracy)} ${bar(d.accuracy)}</td><td>${pct(d.meanConfidence)}</td></tr>`).join("");
-    const confusionRows = s.confusions.slice(0, 8).map(c =>
-      `<li>${esc(label(c.predictedId))} → actually ${esc(label(c.finalId))} ×${c.count}</li>`).join("");
-    const gap = x => x === null || x === undefined ? "—" : (x >= 0 ? "+" : "") + Math.round(x * 100) + " pts";
-    const entryParams = e => {
-      const b = ModelLog.bucketFor(e.confidence);
-      return `Predicted <strong>${esc(label(e.predictedId))}</strong> · confidence <strong>${pct(e.confidence)}</strong>${e.unsure ? " (unsure, below 60%)" : ""} · bucket <strong>${b ? esc(b.label) : "—"}</strong><br>
-      Top-3: ${(e.top3 || []).map(p => esc(label(p.id)) + " " + pct(p.score)).join(", ") || "—"}<br>
-      Indian-head ${pct(e.headScore)} · CLIP zero-shot ${pct(e.zeroScore)} · source: ${esc(e.source || "—")}${e.headLoaded === false ? " (Indian head not loaded)" : ""}<br>
-      Status: ${esc(e.status)}${e.finalId ? " · final: " + esc(label(e.finalId)) + (e.correctTop1 ? " ✅ top-1 correct" : e.correctTop3 ? " ◐ in top-3" : " ❌ missed top-3") : e.status === "pending" ? " · not scored yet — parameters above are already final, only correctness waits on your approve/correct" : e.status === "rejected" ? " · not scored" : ""}`;
-    };
     const latest = entries.length ? entries[entries.length - 1] : null;
-    const hypo = latest ? ModelLog.hypothetical(entries, latest) : null;
-    const hypoRow = (title, sc) => `<tr><td>${title}</td><td>${sc.top1Correct}/${sc.scored} = ${pct(sc.top1Accuracy)}</td><td>${pct(sc.meanConfidence)}</td><td>${gap(sc.calibrationGap)}</td><td>${sc.bucketCorrect}/${sc.bucketCount} = ${pct(sc.bucketAccuracy)}</td></tr>`;
-    const latestHtml = latest ? `<div class="mlog-latest">
-      <h4>Latest identification — parameters (shown before approval)</h4>
-      <p class="small" style="margin:4px 0"><strong>${esc(String(latest.at).slice(0, 16).replace("T", " "))}</strong> · ${esc(latest.fileName || "photo")}<br>${entryParams(latest)}</p>
-      ${hypo ? `<p class="muted small">What this one entry will do to the totals — preview only, nothing is scored until you approve or correct it:</p>
-      <div class="mlog-table-wrap"><table class="mlog-table">
-        <thead><tr><th>Scenario</th><th>Top-1 accuracy</th><th>Mean conf.</th><th>Calibration gap</th><th>${esc(hypo.bucket.label)} bucket</th></tr></thead>
-        <tbody>
-          ${hypoRow("✅ If you approve as correct", hypo.ifCorrect)}
-          ${hypoRow("✏️ If you correct it (top-1 wrong)", hypo.ifCorrected)}
-        </tbody></table></div>` : `<p class="muted small">No prediction parameters for this entry (identification failed to load).</p>`}
-    </div>` : "";
-    const recent = entries.slice(-10).reverse().map(e => `<li>
-      <strong>${esc(String(e.at).slice(0, 16).replace("T", " "))}</strong> · ${esc(e.fileName || "photo")}<br>
-      <span class="muted">${entryParams(e)}</span></li>`).join("");
-    return `<div class="model-log" id="model-log-panel">
-      <h3>📊 Model accuracy vs confidence</h3>
-      <p class="muted small">Logged on this phone only — no photo stored, nothing uploaded. Accuracy counts only identifications you approved or corrected; pending/rejected ones are shown but never scored.</p>
-      ${s.total === 0 ? `<p class="muted">No identifications logged yet. Identify a meal photo above — its predicted dish, confidence, bucket, top-3 and head/CLIP scores will appear here immediately, before you approve or correct it.</p>` : `
-      ${latestHtml}
-      <div class="mlog-stats">
-        <div><strong>${s.scored}</strong><span>scored (approved/corrected)</span></div>
-        <div><strong>${pct(s.top1Accuracy)}</strong><span>top-1 accuracy (${s.top1Correct}/${s.scored})</span></div>
-        <div><strong>${pct(s.top3Accuracy)}</strong><span>top-3 accuracy (${s.top3Correct}/${s.scored})</span></div>
-        <div><strong>${pct(s.meanConfidence)}</strong><span>mean confidence</span></div>
-        <div><strong>${s.calibrationGap === null ? "—" : (s.calibrationGap >= 0 ? "+" : "") + Math.round(s.calibrationGap * 100) + " pts"}</strong><span>calibration gap (accuracy − confidence)</span></div>
-        <div><strong>${s.unsure}</strong><span>unsure (&lt;60%) scored</span></div>
-      </div>
-      <p class="muted small">${s.total} identification(s) logged · ${s.pending} pending your approval · ${s.rejected} rejected · ${s.failed} failed to load. Calibration: if 80% confidence is right about 80% of the time, the gap is near 0; negative means over-confident, positive under-confident.</p>
-      <h4>Accuracy by confidence bucket</h4>
-      <div class="mlog-table-wrap"><table class="mlog-table">
-        <thead><tr><th>Confidence</th><th>n</th><th>Correct</th><th>Accuracy</th><th>Mean conf.</th><th>Gap</th></tr></thead>
-        <tbody>${bucketRows}</tbody></table></div>
-      ${s.perDish.length ? `<h4>Per-dish accuracy (by predicted dish)</h4>
-      <div class="mlog-table-wrap"><table class="mlog-table">
-        <thead><tr><th>Dish</th><th>Correct</th><th>Accuracy</th><th>Mean conf.</th></tr></thead>
-        <tbody>${dishRows}</tbody></table></div>` : ""}
-      ${confusionRows ? `<h4>Top confusions</h4><ul class="list">${confusionRows}</ul>` : ""}
-      <h4>Recent identifications</h4>
-      <ul class="list">${recent}</ul>`}
-      <div class="row" style="margin-top:10px">
-        <button type="button" class="btn secondary small-btn" id="model-log-export-json" ${s.total ? "" : "disabled"}>⬇️ Export JSON</button>
-        <button type="button" class="btn secondary small-btn" id="model-log-export-csv" ${s.total ? "" : "disabled"}>⬇️ Export CSV</button>
-        <button type="button" class="btn danger small-btn" id="model-log-clear" ${s.total ? "" : "disabled"}>🗑️ Clear log</button>
-      </div>
-    </div>`;
+    const head = `<h3>📊 Accuracy parameters</h3>`;
+    if (!latest || !latest.predictedId)
+      return `<div class="accuracy-card" id="model-log-panel">${head}
+        <p class="muted small">Identify a photo — components, confidences and accuracy show here every time, no approval needed.</p></div>`;
+    const b = ModelLog.bucketFor(latest.confidence);
+    const comps = (latest.components && latest.components.length ? latest.components
+      : [{ id: latest.predictedId, score: latest.confidence }])
+      .map(p => `${esc(foodLabel(p.id))} ${pct(p.score)}`).join(" · ");
+    const cands = (latest.candidates || latest.top3 || []).slice(0, 5)
+      .map(p => `${esc(foodLabel(p.id))} ${pct(p.score)}`).join(", ");
+    const statusLabel = latest.status === "corrected" ? "✏️ corrected by you"
+      : latest.status === "failed" ? "failed to load"
+      : "auto-logged (unconfirmed)";
+    const bucketRows = sum.buckets.map(x => `<tr><td>${esc(x.label)}</td><td>${x.count}</td>
+      <td>${x.count ? x.correct + "/" + x.count : "—"}</td><td>${pct(x.accuracy)}</td><td>${pct(x.meanConfidence)}</td></tr>`).join("");
+    const recent = entries.slice(-5).reverse().map(e =>
+      `<li>${esc(String(e.at).slice(0, 16).replace("T", " "))} · ${esc(foodLabel(e.predictedId))} ${pct(e.confidence)} · ${esc(e.status)}</li>`).join("");
+    return `<div class="accuracy-card" id="model-log-panel">${head}
+      <p class="small" style="margin:4px 0"><strong>Components:</strong> ${comps}<br>
+      <strong>Top:</strong> ${esc(foodLabel(latest.predictedId))} · confidence <strong>${pct(latest.confidence)}</strong>
+      · bucket ${b ? esc(b.label) : "—"}${latest.unsure ? " · unsure (&lt;60%)" : ""}<br>
+      <strong>Candidates:</strong> ${cands}<br>
+      Indian-head ${pct(latest.headScore)} · CLIP ${pct(latest.zeroScore)} · ${esc(latest.source || "—")} · ${statusLabel}</p>
+      <p class="muted small" style="margin:4px 0">${sum.total} logged · top-1 accuracy ${pct(sum.top1Accuracy)} (${sum.top1Correct}/${sum.scored})
+      · top-3 ${pct(sum.top3Accuracy)} · mean confidence ${pct(sum.meanConfidence)}
+      · ${sum.autoLogged} unconfirmed auto-logged, ${sum.corrected} corrected. Editing a component marks it corrected.</p>
+      <details class="meal-details"><summary>More accuracy detail</summary>
+        <div class="mlog-table-wrap"><table class="mlog-table">
+          <thead><tr><th>Confidence</th><th>n</th><th>Correct</th><th>Accuracy</th><th>Mean conf.</th></tr></thead>
+          <tbody>${bucketRows}</tbody></table></div>
+        <ul class="list">${recent}</ul>
+        <div class="row">
+          <button type="button" class="btn secondary small-btn" id="model-log-export-json">⬇️ Export JSON</button>
+          <button type="button" class="btn secondary small-btn" id="model-log-export-csv">⬇️ Export CSV</button>
+          <button type="button" class="btn danger small-btn" id="model-log-clear">🗑️ Clear log</button>
+        </div>
+      </details></div>`;
   }
 
   function patientMeals() {
-    const a = mealAssessment;
     const selected = Object.keys(mealItems).filter(id => mealItems[id] > 0);
-    return `<div class="card"><h2>📷 Meal photo agent</h2>
-      <p class="muted">Add a photograph of your meal. The agent identifies the food from the photo, autofills approximate carbs/protein, and writes a recommendation if the meal is not ideal for your peaks-below-200 target.</p>
-      <label>Meal photograph</label>
+    const a = mealAssessment;
+    const predScore = id => {
+      const p = mealVision && mealVision.predictions
+        ? mealVision.predictions.find(x => x.id === id) : null;
+      return p ? Math.round(p.score * 100) + "%" : "";
+    };
+    const componentRows = selected.map(id => `<div class="component-row">
+        <span class="component-name">${esc(foodLabel(id))}${predScore(id) ? ` <span class="pill info">${predScore(id)}</span>` : ""}</span>
+        <span class="stepper">
+          <button type="button" data-step="-0.5" data-step-food="${id}" aria-label="Fewer portions">−</button>
+          <span class="stepper-value">×${mealItems[id]}</span>
+          <button type="button" data-step="0.5" data-step-food="${id}" aria-label="More portions">+</button>
+        </span>
+        <button type="button" class="selected-remove" data-food="${id}" aria-label="Remove ${esc(foodLabel(id))}">✕</button>
+      </div>`).join("");
+    const unsure = mealVision && mealVision.status === "done" && mealVision.predictions &&
+      mealVision.predictions.length && mealVision.predictions[0].score < 0.6;
+    return `<div class="card"><h2>🍽️ Meals</h2>
       <div class="photo-upload-wrap" id="meal-photo-upload-wrap">
         <button type="button" class="btn secondary photo-upload-btn" id="meal-photo-upload-toggle" aria-haspopup="menu" aria-expanded="${mealPhotoMenuOpen ? "true" : "false"}" aria-controls="meal-photo-menu">
           <span>🖼️ Upload photo</span><span aria-hidden="true">▾</span>
@@ -793,58 +791,28 @@
         <input type="file" id="meal-photo-camera" accept="image/*" capture="environment" class="visually-hidden-file">
         <input type="file" id="meal-photo" accept="image/*" class="visually-hidden-file">
       </div>
-      <p class="muted small">Tap Upload photo, then take a new photo or choose an existing picture from your photo library or Files.</p>
-      ${mealPhoto ? `<img class="meal-photo-preview" src="${mealPhoto.dataUrl}" alt="Meal photograph preview">
-        <p class="muted small">${esc(mealPhoto.fileName)} · stored downscaled in this browser for the test build (Phase 2: encrypted object storage).</p>` : ""}
-      <button class="btn" id="assess-meal" ${mealPhoto && !(mealVision && mealVision.status === "loading") ? "" : "disabled"}>${mealVision && mealVision.status === "loading" ? "🤖 Identifying food…" : "🤖 Identify food &amp; autofill"}</button>
-      <p class="muted small">Identification runs free, on your phone — an open CLIP vision model plus a trained Indian-food model (66 dishes: thukpa, momo, pizza, burger, popcorn…) in your browser, no paid API, and your photo never leaves the device. Below 60% confidence it says “Not sure” instead of guessing. First Assess downloads the model (~${FoodVision ? FoodVision.MODEL_DOWNLOAD_MB : 89} MB, one time, then cached; use Wi-Fi). Macros are approximate — edit portions/values if wrong.</p>
-      ${mealVision && mealVision.status === "loading" ? `<div class="notice" style="margin-top:10px">🤖 ${esc(mealVision.message || "Loading the free in-browser vision model…")}${mealVision.progress ? ` ${mealVision.progress}%` : ""}</div>` : ""}
+      ${mealPhoto ? `<img class="meal-photo-preview" src="${mealPhoto.dataUrl}" alt="Meal photograph preview">` : ""}
+      <button class="btn" id="assess-meal" ${mealPhoto && !(mealVision && mealVision.status === "loading") ? "" : "disabled"}>${mealVision && mealVision.status === "loading" ? "🤖 Identifying…" : "🤖 Identify"}</button>
+      ${mealVision && mealVision.status === "loading" ? `<div class="notice" style="margin-top:10px">🤖 ${esc(mealVision.message || "Identifying…")}${mealVision.progress ? ` ${mealVision.progress}%` : ""}</div>` : ""}
       ${mealVision && mealVision.status === "failed" ? `<div class="notice" style="margin-top:10px">⚠️ ${esc(mealVision.message)}</div>` : ""}
-      ${mealVision && mealVision.status === "done" && mealVision.predictions && mealVision.predictions.length ? (() => { const top = mealVision.predictions[0]; const sure = top.score >= (FoodVision ? FoodVision.REJECT_THRESHOLD : 0.6); const label = id => { const f = MealAgent.FOODS.find(x => x.id === id); return f ? f.label : id; }; return `<div class="notice" style="margin-top:10px">
-        ${sure ? `<strong>Identified: ${esc(label(top.id))}</strong>` : `<strong>🤔 Not sure — pick one</strong>`}
-        <span class="pill info">${Math.round(top.score * 100)}% confidence${sure ? "" : " — below 60%, nothing autofilled"}</span><br>
-        <span class="muted small">${sure ? "Not right? Tap the correct one:" : "Top guesses — tap the right one, or correct manually below. Nothing is logged until you approve."}</span>
-        <div class="food-chips compact" style="margin-top:6px">${mealVision.predictions.slice(0, 3).map(p => `<span class="food-chip ${mealItems[p.id] ? "selected" : ""}"><button type="button" data-prediction="${p.id}">${esc(label(p.id).split(" (")[0])} · ${Math.round(p.score * 100)}%</button></span>`).join("")}</div>
-        <p class="muted small" style="margin:6px 0 0">Indian-food model (66 dishes) + CLIP, on your phone — photo never leaves the device.</p>
-      </div>`; })() : ""}
-      ${modelLogPanelHtml()}
-      ${a && a.needsConfirmation ? `<div class="notice" style="margin-top:10px">${esc(a.message)}</div>` : ""}
-      ${a && !a.needsConfirmation ? `<div class="notice proposal-banner" style="margin-top:10px">
-        <span class="pill info">⏳ Proposed meal entry — not logged yet</span><br>
-        <strong>Agent estimate</strong> <span class="pill info">confidence: ${esc(a.confidence)}</span><br>
-        <span class="muted small">${esc(a.estimateNote)}</span>
-        <label>Carbs (g)</label><input type="number" id="meal-carbs-g" value="${a.macros.carbs}">
-        <label>Protein (g)</label><input type="number" id="meal-protein-g" value="${a.macros.protein}">
-        <label>Calories (kcal)</label><input type="number" id="meal-calories" value="${a.macros.calories}">
-        <label>Fat (g)</label><input type="number" id="meal-fat" value="${a.macros.fat}">
-        <label>Fibre (g)</label><input type="number" id="meal-fibre" value="${a.macros.fibre}">
-        <label>Recommendation ${a.ideal ? "✅" : "⚠️"}</label>
-        <textarea id="meal-recommendation" rows="3">${esc(a.recommendation)}</textarea>
-        <p class="muted small">Edit anything above, then approve to log it — or reject the proposal and correct the items manually. Nothing is saved until you approve.</p>
-        <button type="button" class="btn secondary" id="reject-meal-proposal">❌ Reject this proposal</button>
-      </div>` : ""}
+      ${selected.length ? `<h3 class="meal-section">Components${unsure ? ` <span class="pill info">unsure — edit if wrong</span>` : ""}</h3>${componentRows}` : ""}
+      ${a && !a.needsConfirmation ? `<p class="small" style="margin:8px 0 0">~${a.macros.carbs} g carbs · ~${a.macros.protein} g protein · ~${a.macros.calories} kcal · ${esc(a.carbLevel)}</p>
+        <p class="muted small" style="margin:4px 0 0">${esc(a.recommendation)}</p>` : ""}
+      ${accuracyCardHtml()}
       <button type="button" class="btn secondary manual-toggle" id="meal-manual-toggle" aria-expanded="${manualOpen ? "true" : "false"}" aria-controls="manual-picker">
-        <span>✏️ Correct manually${selected.length ? ` (${selected.length} selected)` : ""}</span>
-        <span aria-hidden="true">${manualOpen ? "▾" : "▸"}</span>
+        <span>➕ Add manually</span><span aria-hidden="true">${manualOpen ? "▾" : "▸"}</span>
       </button>
       ${manualOpen ? manualPickerHtml(selected) : ""}
+      <label>Glucose peak after (mg/dL, optional)</label>
+      <input id="meal-glucose" type="number" placeholder="e.g. 172">
+      <button class="btn" id="add-meal" ${selected.length ? "" : "disabled"}>Save meal</button>
     </div>
-    <div class="card"><h2>Meal tracker</h2>
-      <p class="muted">Log meals with the glucose peak after them — target: peaks below 200 mg/dL.</p>
-      <label>Meal</label><input id="meal-name" placeholder="e.g. Lunch: dal, sabji, 1 roti"
-        value="${selected.length ? esc("Meal: " + selected.map(id => MealAgent.FOODS.find(f => f.id === id).label.split(" (")[0].toLowerCase()).join(", ")) : ""}">
-      <label>Carb level</label><select id="meal-carbs">
-        ${["Light", "Moderate", "Heavy"].map(l => `<option ${a && !a.needsConfirmation && a.carbLevel === l ? "selected" : ""}>${l}</option>`).join("")}
-      </select>
-      <label>Glucose peak after (mg/dL, optional)</label><input id="meal-glucose" type="number" placeholder="e.g. 172">
-      <button class="btn" id="add-meal">${a && !a.needsConfirmation ? "✅ Approve &amp; log meal" : "Add meal"}</button></div>
     <div class="card"><h2>Recent meals</h2>
-      <ul class="list">${state.meals.map(m => `<li>
+      <ul class="list">${state.meals.slice(0, 5).map(m => `<li>
         ${m.photo ? `<img class="meal-thumb" src="${m.photo}" alt="Meal photo">` : ""}
         <strong>${esc(m.date)}</strong> · ${esc(m.name)}<br>
-        <span class="muted">Carbs: ${esc(m.carbs)}${m.macros ? ` · ~${m.macros.carbs} g carbs · ~${m.macros.protein} g protein · ~${m.macros.calories} kcal` : ""}${m.glucoseAfter ? ` · Peak ${m.glucoseAfter} mg/dL ${m.glucoseAfter > 200 ? "⚠️ above 200" : "✅ within target"}` : ""}${m.note ? " · " + esc(m.note) : ""}</span>
-        ${m.recommendation ? `<br><span class="meal-rec">🤖 ${esc(m.recommendation)}</span>` : ""}</li>`).join("")}</ul>
-      <p class="muted small">Production: meals overlay the CGM glucose curve so cause and effect sit on one chart.</p></div>`;
+        <span class="muted">${m.macros ? `~${m.macros.carbs} g carbs · ~${m.macros.protein} g protein · ~${m.macros.calories} kcal` : esc(m.carbs)}${m.glucoseAfter ? ` · Peak ${m.glucoseAfter} mg/dL ${m.glucoseAfter > 200 ? "⚠️ above 200" : "✅ within target"}` : ""}</span>
+        </li>`).join("") || '<li class="muted">No meals yet.</li>'}</ul></div>`;
   }
 
   function patientAccess() {
@@ -1025,8 +993,6 @@
     const onMealPhotoChosen = (input) => () => {
       const file = input.files[0];
       if (!file) return;
-      // Filename hints pre-select items (low confidence, user confirms).
-      MealAgent.itemsFromFilename(file.name).forEach(it => { if (!mealItems[it.id]) mealItems[it.id] = it.portions; });
       const reader = new FileReader();
       reader.onload = () => {
         const img = new Image();
@@ -1103,13 +1069,13 @@
     app.querySelectorAll("[data-food]").forEach(b => b.onclick = () => {
       const id = b.dataset.food;
       if (mealItems[id]) delete mealItems[id]; else mealItems[id] = 1;
-      rerenderKeepScroll();
+      refreshMealAssessment(); syncCorrection(); rerenderKeepScroll();
     });
     app.querySelectorAll("[data-step]").forEach(b => b.onclick = () => {
       const id = b.dataset.stepFood;
       const next = Math.min(10, Math.max(0.5, (mealItems[id] || 1) + parseFloat(b.dataset.step)));
       mealItems[id] = Math.round(next * 2) / 2;
-      rerenderKeepScroll();
+      refreshMealAssessment(); rerenderKeepScroll();
     });
     const assessBtn = document.getElementById("assess-meal");
     if (assessBtn) assessBtn.onclick = async () => {
@@ -1126,54 +1092,33 @@
             if (btn) btn.textContent = "🤖 Identifying food… " + pct + "%";
           }
         });
-        const top = predictions[0];
-        const food = MealAgent.FOODS.find(f => f.id === top.id);
-        mealVision = { status: "done", predictions, headLoaded: predictions.headLoaded !== false };
+        const components = FoodVision.componentsFromPredictions(predictions);
+        mealVision = { status: "done", predictions, components,
+          headLoaded: predictions.headLoaded !== false };
+        mealItems = {};
+        components.forEach(p => { mealItems[p.id] = 1; });
+        manualOpen = false;
         if (ModelLog && stateOwner) {
           const entry = ModelLog.addEntry(stateOwner, ModelLog.makeEntry(predictions, {
-            fileName: mealPhoto ? mealPhoto.fileName : "", headLoaded: mealVision.headLoaded }));
+            fileName: mealPhoto ? mealPhoto.fileName : "",
+            headLoaded: mealVision.headLoaded, components }));
           pendingModelLogId = entry.id;
         }
-        if (top.score >= FoodVision.REJECT_THRESHOLD && food) {
-          /* Confident: autofill a PROPOSAL only — approve/edit/reject
-             before anything is logged. */
-          mealItems = { [top.id]: 1 };
-          mealAssessment = MealAgent.assessMeal({
-            items: [{ id: top.id, portions: 1 }],
-            identified: { id: top.id, label: food.label, score: top.score, confidenceLabel: FoodVision.confidenceLabel(top.score) },
-            predictions
-          });
-        } else {
-          /* Below 0.60: no autofill, no proposal. Show top-3 + manual
-             picker; tapping a guess creates the proposal. */
-          mealItems = {};
-          manualOpen = true;
-          mealAssessment = { needsConfirmation: true,
-            message: "Not sure about this photo (below 60% confidence), so nothing was autofilled or logged. Tap the correct guess above or pick items manually, then approve the proposal." };
-        }
+        refreshMealAssessment();
       } catch (err) {
         // Honest fallback: manual chips, never a fake identification.
-        mealVision = { status: "failed", message: "The in-browser vision model couldn't load (offline or unsupported browser), so I can't identify this photo right now. Tap the items you can see below and I'll calculate the macros — or reconnect and tap Identify again." };
+        mealVision = { status: "failed", message: "Couldn't identify this photo (model failed to load). Try Identify again, or Add manually." };
         if (ModelLog && stateOwner)
           ModelLog.failEntry(stateOwner, { fileName: mealPhoto ? mealPhoto.fileName : "" });
         pendingModelLogId = null;
-        const items = Object.keys(mealItems).map(id => ({ id, portions: mealItems[id] }));
-        mealAssessment = items.length ? MealAgent.assessMeal({ items, userConfirmed: true }) : MealAgent.assessMeal({ items: [] });
-        if (MealAgent.shouldAutoExpandManual(mealVision, mealAssessment)) manualOpen = true;
+        refreshMealAssessment(); manualOpen = false;
       }
       render();
     };
     app.querySelectorAll("[data-prediction]").forEach(b => b.onclick = () => {
       const id = b.dataset.prediction;
-      const pred = mealVision && mealVision.predictions.find(p => p.id === id);
-      const food = MealAgent.FOODS.find(f => f.id === id);
-      mealItems = { [id]: 1 };
-      mealAssessment = MealAgent.assessMeal({
-        items: [{ id, portions: 1 }],
-        identified: pred ? { id, label: food.label, score: pred.score, confidenceLabel: FoodVision.confidenceLabel(pred.score) } : null,
-        userConfirmed: true
-      });
-      render();
+      if (!mealItems[id]) mealItems[id] = 1;
+      refreshMealAssessment(); syncCorrection(); render();
     });
     const downloadLog = (content, type, name) => {
       const a = document.createElement("a");
@@ -1202,50 +1147,32 @@
       pendingModelLogId = null;
       render();
     };
-    const rejectMeal = document.getElementById("reject-meal-proposal");
-    if (rejectMeal) rejectMeal.onclick = () => {
-      const pr = D.makeProposal("meal-entry", mealAssessment, mealPhoto ? mealPhoto.fileName : "meal photo");
-      D.rejectProposal(pr);
-      if (ModelLog && stateOwner && pendingModelLogId)
-        ModelLog.rejectEntry(stateOwner, pendingModelLogId);
-      audit("Patient", "Rejected proposed meal entry — nothing logged"); saveCurrent();
-      mealAssessment = null; mealVision = null; mealItems = {}; manualOpen = true; render();
-    };
     const addMeal = document.getElementById("add-meal");
     if (addMeal) addMeal.onclick = () => {
-      const name = document.getElementById("meal-name").value.trim();
-      if (!name) return;
-      const g = parseInt(document.getElementById("meal-glucose").value, 10);
-      const num = id => { const el = document.getElementById(id); const v = el ? parseFloat(el.value) : NaN; return isNaN(v) ? null : Math.round(v); };
-      const carbsG = num("meal-carbs-g");
-      const macros = carbsG !== null ? {
-        carbs: carbsG, protein: num("meal-protein-g") || 0, calories: num("meal-calories") || 0,
-        fat: num("meal-fat") || 0, fibre: num("meal-fibre") || 0
-      } : null;
-      const recEl = document.getElementById("meal-recommendation");
-      if (mealAssessment && !mealAssessment.needsConfirmation) {
-        const pr = D.makeProposal("meal-entry", mealAssessment, mealPhoto ? mealPhoto.fileName : "meal photo");
-        D.approveProposal(pr); // explicit Approve & log click, with edits read from fields below
-        if (!D.proposalCanWrite(pr)) return;
-      }
+      const items = Object.keys(mealItems).filter(id => mealItems[id] > 0)
+        .map(id => ({ id, portions: mealItems[id] }));
+      if (!items.length) return;
+      const g = parseInt((document.getElementById("meal-glucose") || {}).value, 10);
+      const macros = MealAgent.estimateMacros(items);
       state.meals.unshift({
-        id: "m" + Date.now(), date: today(), name,
-        carbs: document.getElementById("meal-carbs").value,
+        id: "m" + Date.now(), date: today(),
+        name: "Meal: " + items.map(it => foodLabel(it.id).toLowerCase()).join(", "),
+        carbs: MealAgent.carbLevel(macros.carbs),
         glucoseAfter: isNaN(g) ? null : g, note: "",
         photo: mealPhoto ? mealPhoto.dataUrl : null,
-        items: Object.keys(mealItems).map(id => ({ id, portions: mealItems[id] })),
-        macros,
-        identified: mealAssessment && mealAssessment.identified ? mealAssessment.identified : null,
-        recommendation: recEl ? recEl.value.trim() : ""
+        items, macros,
+        identified: mealVision && mealVision.predictions && mealVision.predictions[0]
+          ? { id: mealVision.predictions[0].id, score: mealVision.predictions[0].score,
+              components: (mealVision.components || []).map(p => p.id) } : null,
+        recommendation: mealAssessment ? mealAssessment.recommendation : ""
       });
-      audit("Patient", mealAssessment ? "Approved proposed meal entry and logged it" : "Logged meal");
+      audit("Patient", "Saved meal (" + items.map(it => it.id).join(", ") + ")");
       if (ModelLog && stateOwner && pendingModelLogId) {
-        // Ground truth = dishes the patient finally approved/corrected.
-        ModelLog.finalizeEntry(stateOwner, pendingModelLogId,
-          Object.keys(mealItems).filter(id => mealItems[id] > 0));
+        ModelLog.finalizeEntry(stateOwner, pendingModelLogId, items.map(it => it.id));
         pendingModelLogId = null;
       }
-      mealPhoto = null; mealPhotoMenuOpen = false; mealItems = {}; mealAssessment = null; mealVision = null; manualOpen = false; mealSearch = "";
+      mealPhoto = null; mealPhotoMenuOpen = false; mealItems = {};
+      mealAssessment = null; mealVision = null; manualOpen = false; mealSearch = "";
       saveCurrent(); render();
     };
     const revoke = document.getElementById("revoke");

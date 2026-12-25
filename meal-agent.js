@@ -127,16 +127,10 @@
     }).filter(function (g) { return g.foods.length; });
   }
 
-  /* The manual picker stays collapsed by default; it auto-expands only
-     when the agent needs the user's help: identification failed, came back
-     below the 0.60 autofill threshold ("Not sure — pick one"), or the
-     assessment needs confirmation. */
+  /* Manual picker NEVER auto-expands (25 Dec 2026 cleanup): suro
+     does not want food options on the meal screen. It opens only
+     when he taps "Add manually". */
   function shouldAutoExpandManual(vision, assessment) {
-    if (assessment && assessment.needsConfirmation) return true;
-    if (!vision) return false;
-    if (vision.status === "failed") return true;
-    if (vision.status === "done" && vision.predictions && vision.predictions.length &&
-        vision.predictions[0].score < 0.6) return true;
     return false;
   }
 

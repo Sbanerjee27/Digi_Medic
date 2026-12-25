@@ -143,7 +143,7 @@
   }
 
   /* ---- Trained Indian-food head (v3) ---- */
-  var HEAD_MODEL_URL = "indian-food-head-v3.json?v=20261225-1";
+  var HEAD_MODEL_URL = "indian-food-head-v3.json?v=20261225-2";
   var REJECT_THRESHOLD = 0.6; // below this merged confidence: no autofill
   /* Head class -> meal-agent FOODS id (every target exists in FOODS). */
   var HEAD_CLASS_MAP = {
@@ -274,6 +274,29 @@
     }).sort(function (a, b) { return b.score - a.score; });
   }
 
+  /* Multi-component plate (25 Dec 2026): a meal can be rice+dal+sabji.
+     The head is single-label, so components are a thresholded
+     multi-label approximation: top prediction always, plus every
+     other class at/above COMPONENT_THRESHOLD (max 5). Combo plates
+     (thali / rajma-chawal) suppress their own parts to avoid
+     double-counting nutrition. */
+  var COMPONENT_THRESHOLD = 0.12;
+  var COMBO_PARTS = { "thali": ["rice","dal","sabji","roti","salad","curd"],
+    "rajma-chawal": ["rajma","rice"], "biryani": ["rice"] };
+  function componentsFromPredictions(predictions, threshold) {
+    var t = threshold === undefined ? COMPONENT_THRESHOLD : threshold;
+    var preds = (predictions || []).filter(function (p) { return p && p.id; });
+    if (!preds.length) return [];
+    var out = [preds[0]];
+    var suppress = COMBO_PARTS[preds[0].id] || [];
+    for (var i = 1; i < preds.length && out.length < 5; i++) {
+      if (preds[i].score >= t && suppress.indexOf(preds[i].id) === -1 &&
+          !out.some(function (p) { return p.id === preds[i].id; }))
+        out.push(preds[i]);
+    }
+    return out;
+  }
+
   var headPromise = null;
   function loadHead() {
     if (headPromise) return headPromise;
@@ -356,6 +379,8 @@
     HEAD_CLASS_MAP: HEAD_CLASS_MAP,
     scoreWithHead: scoreWithHead,
     mergePredictions: mergePredictions,
+    COMPONENT_THRESHOLD: COMPONENT_THRESHOLD,
+    componentsFromPredictions: componentsFromPredictions,
     loadHead: loadHead,
     confidenceLabel: confidenceLabel,
     classifyPhoto: classifyPhoto

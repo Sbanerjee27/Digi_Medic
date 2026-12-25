@@ -5,10 +5,14 @@
  * photo bytes are stored — only the file name, predictions and what
  * the patient finally approved/corrected, which is the ground truth
  * accuracy is measured against. Nothing is uploaded, no paid API,
- * free for lifetime. Entries the patient never confirms stay
- * "pending"/"rejected" and are EXCLUDED from accuracy denominators —
- * the panel never invents a result. No seed/fake entries: a fresh
- * log is honestly empty.
+ * free for lifetime. Since 25 Dec 2026 there is NO approval gate:
+ * every identification is auto-logged immediately with full
+ * parameters and counted in accuracy stats as "auto-logged
+ * (unconfirmed)" — the predicted components are the logged result
+ * until the patient edits a component, which marks the entry
+ * "corrected" with the edited components as ground truth. The
+ * panel labels unconfirmed vs corrected counts honestly. No
+ * seed/fake entries: a fresh log is honestly empty.
  */
 (function (global) {
   "use strict";
@@ -51,7 +55,7 @@
      FoodVision output [{id, score, headScore, zeroScore, source}]. */
   function makeEntry(predictions, opts) {
     opts = opts || {};
-    var preds = (predictions || []).slice(0, 3).map(function (p) {
+    var preds = (predictions || []).slice(0, 8).map(function (p) {
       return { id: p.id, score: round4(p.score),
         headScore: round4(p.headScore), zeroScore: round4(p.zeroScore),
         source: p.source || null };
@@ -67,11 +71,19 @@
       headScore: top ? top.headScore : null,
       zeroScore: top ? top.zeroScore : null,
       source: top ? top.source : null,
-      top3: preds,
+      top3: preds.slice(0, 3),
+      candidates: preds,
+      components: (opts.components || (top ? [top] : [])).map(function (p) {
+        return { id: p.id, score: round4(p.score),
+          headScore: round4(p.headScore), zeroScore: round4(p.zeroScore) };
+      }),
       unsure: top ? top.score < 0.6 : true,
-      status: "pending", // pending | approved | corrected | rejected | failed
-      finalId: null, finalItems: [],
-      correctTop1: null, correctTop3: null,
+      // auto-logged (unconfirmed) | corrected | saved | failed
+      // (legacy: pending | approved | rejected)
+      status: top ? "auto-logged" : "failed",
+      finalId: top ? top.id : null,
+      finalItems: (opts.components || (top ? [top] : [])).map(function (p) { return p.id; }),
+      correctTop1: top ? true : null, correctTop3: top ? true : null,
       finalizedAt: null
     };
   }
@@ -81,25 +93,44 @@
     saveLog(email, entries, storage);
     return entry;
   }
-  /* Patient approved a meal: finalItems = selected food ids (primary
-     first). This is the ground truth. Returns updated entry or null. */
+  function scoreAgainst(entry, items) {
+    entry.finalItems = items;
+    entry.finalId = items[0] || null;
+    entry.correctTop1 = entry.predictedId
+      ? items.indexOf(entry.predictedId) !== -1 : null;
+    entry.correctTop3 = entry.top3.some(function (p) {
+      return items.indexOf(p.id) !== -1; });
+  }
+  function sameSet(a, b) {
+    if (a.length !== b.length) return false;
+    return a.every(function (x) { return b.indexOf(x) !== -1; });
+  }
+  /* Patient edited components: edited set = ground truth, entry
+     becomes "corrected" (or back to auto-logged if edited back). */
+  function updateComponents(email, entryId, finalItems, storage) {
+    var entries = loadLog(email, storage);
+    var entry = entries.find(function (e) { return e.id === entryId; });
+    if (!entry) return null;
+    var items = (finalItems || []).filter(Boolean);
+    scoreAgainst(entry, items);
+    var predicted = (entry.components || []).map(function (p) { return p.id; });
+    entry.status = sameSet(items, predicted) ? "auto-logged" : "corrected";
+    entry.finalizedAt = new Date().toISOString();
+    saveLog(email, entries, storage);
+    return entry;
+  }
+  /* Meal saved directly (no approval gate). Unedited components
+     stay unconfirmed auto-logged; edited ones stay corrected. */
   function finalizeEntry(email, entryId, finalItems, storage) {
     var entries = loadLog(email, storage);
     var entry = entries.find(function (e) { return e.id === entryId; });
     if (!entry) return null;
     var items = (finalItems || []).filter(Boolean);
-    entry.finalItems = items;
-    entry.finalId = items[0] || null;
+    scoreAgainst(entry, items);
+    var predicted = (entry.components || []).map(function (p) { return p.id; });
+    if (!items.length) entry.status = "saved-no-dish";
+    else entry.status = sameSet(items, predicted) ? "saved" : "corrected";
     entry.finalizedAt = new Date().toISOString();
-    if (!entry.finalId) {
-      entry.status = "approved-no-dish"; // meal logged, no dish to score against
-      entry.correctTop1 = null; entry.correctTop3 = null;
-    } else {
-      entry.correctTop1 = entry.predictedId === entry.finalId;
-      entry.correctTop3 = entry.top3.some(function (p) { return p.id === entry.finalId; }) ||
-        items.some(function (id) { return entry.top3.some(function (p) { return p.id === id; }); });
-      entry.status = entry.correctTop1 ? "approved" : "corrected";
-    }
     saveLog(email, entries, storage);
     return entry;
   }
@@ -107,7 +138,7 @@
     var entries = loadLog(email, storage);
     var entry = entries.find(function (e) { return e.id === entryId; });
     if (!entry) return null;
-    if (entry.status === "pending") {
+    if (entry.status === "pending" || entry.status === "auto-logged") {
       entry.status = "rejected";
       entry.finalizedAt = new Date().toISOString();
       saveLog(email, entries, storage);
@@ -122,7 +153,8 @@
   }
 
   function isScored(e) {
-    return (e.status === "approved" || e.status === "corrected") && e.finalId && e.predictedId;
+    return ["auto-logged", "saved", "approved", "corrected"].indexOf(e.status) !== -1 &&
+      e.finalId && e.predictedId;
   }
   /* Which confidence bucket one identification falls in — shown
      immediately, before approval, so parameters are visible whether
@@ -215,6 +247,9 @@
     return {
       total: entries.length, scored: n,
       pending: entries.filter(function (e) { return e.status === "pending"; }).length,
+      autoLogged: entries.filter(function (e) {
+        return e.status === "auto-logged" || e.status === "saved"; }).length,
+      corrected: entries.filter(function (e) { return e.status === "corrected"; }).length,
       rejected: entries.filter(function (e) { return e.status === "rejected"; }).length,
       failed: entries.filter(function (e) { return e.status === "failed"; }).length,
       unsure: scored.filter(function (e) { return e.unsure; }).length,
@@ -230,7 +265,7 @@
     var head = ["at", "fileName", "status", "predictedId", "confidence",
       "headScore", "zeroScore", "source", "unsure",
       "top1Id", "top1Score", "top2Id", "top2Score", "top3Id", "top3Score",
-      "finalId", "finalItems", "correctTop1", "correctTop3", "finalizedAt"];
+      "components", "finalId", "finalItems", "correctTop1", "correctTop3", "finalizedAt"];
     var cell = function (v) {
       if (v === null || v === undefined) return "";
       var s = String(v);
@@ -243,6 +278,7 @@
         e.headScore, e.zeroScore, e.source, e.unsure,
         t[0] && t[0].id, t[0] && t[0].score, t[1] && t[1].id, t[1] && t[1].score,
         t[2] && t[2].id, t[2] && t[2].score,
+        (e.components || []).map(function (p) { return p.id + ":" + p.score; }).join("|"),
         e.finalId, (e.finalItems || []).join("|"), e.correctTop1, e.correctTop3,
         e.finalizedAt].map(cell).join(","));
     });
@@ -252,6 +288,7 @@
   var api = { BUCKETS: BUCKETS, MAX_ENTRIES: MAX_ENTRIES, keyFor: keyFor,
     loadLog: loadLog, saveLog: saveLog, clearLog: clearLog,
     makeEntry: makeEntry, addEntry: addEntry, finalizeEntry: finalizeEntry,
+    updateComponents: updateComponents,
     rejectEntry: rejectEntry, failEntry: failEntry, isScored: isScored,
     bucketFor: bucketFor, hypothetical: hypothetical,
     summarize: summarize, toCsv: toCsv };

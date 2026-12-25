@@ -187,3 +187,12 @@ button:disabled{opacity:.45}
 .mlog-bar{display:inline-block;width:56px;height:8px;background:#e3eeea;border-radius:999px;overflow:hidden;vertical-align:middle;margin-left:4px}
 .mlog-bar span{display:block;height:100%;background:var(--teal);border-radius:999px}
 @media(max-width:700px){.mlog-stats{grid-template-columns:repeat(2,1fr)}.mlog-bar{width:40px}}
+
+/* Clean meals screen (25 Dec 2026) */
+.meal-section{margin:14px 0 6px;font-size:15px}
+.component-row{display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid var(--line)}
+.component-name{flex:1;font-weight:600}
+.accuracy-card{margin-top:14px;background:#f4faf7;border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+.accuracy-card h3{margin:0 0 4px;font-size:15px}
+.meal-details{margin-top:8px}
+.meal-details summary{cursor:pointer;color:var(--muted);font-size:13px;padding:6px 0}

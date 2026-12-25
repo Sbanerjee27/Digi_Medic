@@ -207,8 +207,8 @@ scenario("Meals", "manual correction: grouped categories, search, auto-expand ru
   const groups = Meal.groupedFoods("");
   assert.strictEqual(groups.flatMap(g => g.foods).length, Meal.FOODS.length);
   assert.deepStrictEqual(Meal.searchFoods("paneer").map(f => f.id), ["paneer"]);
-  assert.strictEqual(Meal.shouldAutoExpandManual({ status: "done", predictions: [{ id: "jalebi", score: 0.44 }] }, null), true);
-  assert.strictEqual(Meal.shouldAutoExpandManual({ status: "failed" }, null), true);
+  assert.strictEqual(Meal.shouldAutoExpandManual({ status: "done", predictions: [{ id: "jalebi", score: 0.44 }] }, null), false);
+  assert.strictEqual(Meal.shouldAutoExpandManual({ status: "failed" }, null), false);
   const app = fs.readFileSync(path.join(__dirname, "app.js"), "utf8");
   assert.ok(app.includes("let manualOpen = false"), "manual picker collapsed by default (no chip wall)");
 });
@@ -298,8 +298,7 @@ scenario("Citations/approval", "chat citations + proposal approve/reject UI pres
   for (const marker of ["answerWithCitations", "chat-sources", "Sources",
     "Proposal awaiting your approval", "Approve this reading (uncheck to reject it",
     "Approve &amp; add approved readings", "Reject proposal",
-    "Proposed meal entry — not logged yet", "reject-meal-proposal",
-    "Approve &amp; log meal", "proposalCanWrite", "readVerifyDecisions",
+    "proposalCanWrite", "readVerifyDecisions",
     "sourceLine"])
     assert.ok(app.includes(marker), marker);
   const css = fs.readFileSync(path.join(__dirname, "styles.css"), "utf8");
@@ -320,7 +319,7 @@ scenario("Citations/approval", "chat citations + proposal approve/reject UI pres
     .startsWith("No record found"));
 });
 
-scenario("Meals", "indian head v3: shipped, merged, below-0.60 no-autofill journey, proposal gate", () => {
+scenario("Meals", "indian head v3: shipped, merged, multi-component, clean screen, no approval gate", () => {
   const head = JSON.parse(fs.readFileSync(path.join(__dirname, "indian-food-head-v3.json"), "utf8"));
   assert.strictEqual(head.classes.length, 66);
   const headPreds = FoodVision.scoreWithHead(new Array(512).fill(0.02), head);
@@ -329,16 +328,15 @@ scenario("Meals", "indian head v3: shipped, merged, below-0.60 no-autofill journ
     [{ id: "roti", score: 0.25 }, { id: "rice", score: 0.2 }],
     [{ id: "roti", score: 0.38 }, { id: "paratha", score: 0.34 }, { id: "sabzi", score: 0.12 }]);
   assert.ok(unsure[0].score < FoodVision.REJECT_THRESHOLD);
-  assert.strictEqual(Meal.shouldAutoExpandManual({ status: "done", predictions: unsure }, null), true);
+  assert.strictEqual(Meal.shouldAutoExpandManual({ status: "done", predictions: unsure }, null), false);
+  assert.deepStrictEqual(FoodVision.componentsFromPredictions(unsure).map(p => p.id), ["roti", "paratha", "rice"]);
   const a = Meal.assessMeal({ items: [{ id: unsure[1].id, portions: 1 }], userConfirmed: true });
   assert.strictEqual(a.needsConfirmation, false);
-  const pr = Data.makeProposal("meal-entry", a, "meal.jpg");
-  assert.strictEqual(Data.proposalCanWrite(pr), false);
-  Data.rejectProposal(pr);
-  assert.strictEqual(Data.proposalCanWrite(pr), false);
   const app = fs.readFileSync(path.join(__dirname, "app.js"), "utf8");
-  for (const marker of ["Not sure — pick one", "below 60%, nothing autofilled",
-    "REJECT_THRESHOLD", "predictions.slice(0, 3)", "Indian-food model (66 dishes)"])
+  assert.ok(!app.includes("reject-meal-proposal") && !app.includes("Approve &amp; log meal"),
+    "meal approval gate removed");
+  for (const marker of ["Components", "unsure — edit if wrong", "Add manually",
+    "Save meal", "componentsFromPredictions", "accuracyCardHtml"])
     assert.ok(app.includes(marker), marker);
   // Photo picker: ONE "Upload photo" button opening a dropdown with
   // Take photo (camera) / Upload photo (library/files, no capture).
@@ -352,12 +350,12 @@ scenario("Meals", "indian head v3: shipped, merged, below-0.60 no-autofill journ
   assert.ok(app.includes('for="meal-photo">🖼️ Upload photo</label>'));
   assert.ok(!app.includes("Choose from Photos / Files"), "old two-button picker must be gone");
   assert.ok(app.includes("setMealPhotoMenu(false)"), "dropdown closes on selection/outside tap");
-  assert.ok(app.includes("v2026.12.25-1"), "version label bumped");
+  assert.ok(app.includes("v2026.12.25-2"), "version label bumped");
   const css = fs.readFileSync(path.join(__dirname, "styles.css"), "utf8");
   assert.ok(css.includes(".photo-upload-menu") && css.includes("z-index:58"),
     "dropdown floats above bottom tab bar");
   const indexHtml = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
-  assert.ok(indexHtml.includes("app.js?v=20261225-1") && indexHtml.includes("styles.css?v=20261225-1"),
+  assert.ok(indexHtml.includes("app.js?v=20261225-2") && indexHtml.includes("styles.css?v=20261225-2"),
     "cache-bust query bumped");
   const fv = fs.readFileSync(path.join(__dirname, "food-vision.js"), "utf8");
   assert.ok(fv.includes("indian-food-head-v3.json") && fv.includes("mergePredictions"));
@@ -372,12 +370,11 @@ scenario("Meals", "model accuracy vs confidence log: journey + panel/export/clea
   const merged = FoodVision.mergePredictions(
     [{ id: "idli", score: 0.6 }, { id: "dosa", score: 0.2 }],
     [{ id: "idli", score: 0.92 }, { id: "dosa", score: 0.05 }]);
-  const e1 = ModelLog.addEntry(email, ModelLog.makeEntry(merged, { fileName: "03-idli.jpg" }), storage);
-  assert.strictEqual(ModelLog.summarize(ModelLog.loadLog(email, storage)).scored, 0,
-    "pending identification must not score itself");
-  const hypo = ModelLog.hypothetical(ModelLog.loadLog(email, storage), e1);
-  assert.ok(hypo && hypo.bucket && hypo.ifCorrect.top1Accuracy === 1 &&
-    hypo.ifCorrected.top1Accuracy === 0, "hypothetical approve/correct preview for pending entry");
+  const e1 = ModelLog.addEntry(email, ModelLog.makeEntry(merged,
+    { fileName: "03-idli.jpg", components: FoodVision.componentsFromPredictions(merged) }), storage);
+  assert.strictEqual(ModelLog.summarize(ModelLog.loadLog(email, storage)).scored, 1,
+    "identification auto-logged and scored immediately, no approval");
+  assert.strictEqual(e1.status, "auto-logged");
   ModelLog.finalizeEntry(email, e1.id, ["idli"], storage);
   // Unsure identification -> reject proposal -> manual correct -> approve:
   // same entry finalizes as corrected (ground truth from patient).
@@ -385,27 +382,22 @@ scenario("Meals", "model accuracy vs confidence log: journey + panel/export/clea
     [{ id: "roti", score: 0.3 }], [{ id: "roti", score: 0.42 }, { id: "paratha", score: 0.38 }]);
   const e2 = ModelLog.addEntry(email, ModelLog.makeEntry(unsure, { fileName: "02-aloo-paratha.jpg" }), storage);
   assert.strictEqual(e2.unsure, true);
-  ModelLog.rejectEntry(email, e2.id, storage);
-  const f2 = ModelLog.finalizeEntry(email, e2.id, ["paratha"], storage);
+  const f2 = ModelLog.updateComponents(email, e2.id, ["paratha"], storage);
   assert.strictEqual(f2.status, "corrected"); assert.strictEqual(f2.correctTop3, true);
   const s = ModelLog.summarize(ModelLog.loadLog(email, storage));
   assert.strictEqual(s.scored, 2); assert.strictEqual(s.top1Correct, 1); assert.strictEqual(s.top3Correct, 2);
   assert.ok(ModelLog.toCsv(ModelLog.loadLog(email, storage)).includes("03-idli.jpg"));
   const app = fs.readFileSync(path.join(__dirname, "app.js"), "utf8");
-  for (const marker of ["Model accuracy vs confidence", "modelLogPanelHtml",
-    "Accuracy by confidence bucket", "Per-dish accuracy", "Top confusions",
-    "Recent identifications", "model-log-export-json", "model-log-export-csv",
-    "model-log-clear", "pendingModelLogId", "finalizeEntry", "rejectEntry",
-    "Latest identification — parameters (shown before approval)",
-    "If you approve as correct", "If you correct it (top-1 wrong)",
-    "not scored yet — parameters above are already final",
-    "bucketFor", "hypothetical", "entryParams",
-    "No identifications logged yet", "v2026.12.25-1"])
+  for (const marker of ["Accuracy parameters", "accuracyCardHtml",
+    "auto-logged (unconfirmed)", "corrected by you", "More accuracy detail",
+    "model-log-export-json", "model-log-export-csv", "model-log-clear",
+    "pendingModelLogId", "finalizeEntry", "updateComponents",
+    "no approval needed", "v2026.12.25-2"])
     assert.ok(app.includes(marker), marker);
   const css = fs.readFileSync(path.join(__dirname, "styles.css"), "utf8");
-  assert.ok(css.includes(".model-log") && css.includes(".mlog-table"));
+  assert.ok(css.includes(".accuracy-card") && css.includes(".component-row"));
   const indexHtml = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
-  assert.ok(indexHtml.includes("model-log.js?v=20261225-1"));
+  assert.ok(indexHtml.includes("model-log.js?v=20261225-2"));
 });
 
 console.log("\nE2E scenarios: " + passed + " passed, " + failed + " failed");

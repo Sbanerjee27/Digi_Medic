@@ -385,16 +385,24 @@ check("manual picker search filters by name and category", () => {
   assert.deepStrictEqual(Meal.groupedFoods("zzz-no-match"), []);
   assert.strictEqual(Meal.searchFoods("").length, Meal.FOODS.length);
 });
-check("manual picker auto-expands only on failure / low confidence / needs-confirmation", () => {
+check("manual picker never auto-expands (clean meal screen, Add manually only)", () => {
   assert.strictEqual(Meal.shouldAutoExpandManual(null, null), false);
-  assert.strictEqual(Meal.shouldAutoExpandManual({ status: "loading" }, null), false);
-  assert.strictEqual(Meal.shouldAutoExpandManual({ status: "done", predictions: [{ id: "jalebi", score: 0.44 }] }, null), true);
-  assert.strictEqual(Meal.shouldAutoExpandManual({ status: "done", predictions: [{ id: "jalebi", score: 0.25 }] }, null), true);
-  assert.strictEqual(Meal.shouldAutoExpandManual({ status: "done", predictions: [{ id: "jalebi", score: 0.65 }] }, null), false);
-  assert.strictEqual(Meal.shouldAutoExpandManual({ status: "done", predictions: [{ id: "jalebi", score: 0.18 }] }, null), true);
-  assert.strictEqual(Meal.shouldAutoExpandManual({ status: "failed" }, null), true);
-  assert.strictEqual(Meal.shouldAutoExpandManual(null, { needsConfirmation: true }), true);
-  assert.strictEqual(Meal.shouldAutoExpandManual({ status: "done", predictions: [{ id: "rice", score: 0.9 }] }, { needsConfirmation: false }), false);
+  assert.strictEqual(Meal.shouldAutoExpandManual({ status: "done", predictions: [{ id: "jalebi", score: 0.25 }] }, null), false);
+  assert.strictEqual(Meal.shouldAutoExpandManual({ status: "failed" }, null), false);
+  assert.strictEqual(Meal.shouldAutoExpandManual(null, { needsConfirmation: true }), false);
+});
+check("multi-component plate: rice+dal+sabji components + summed macros", () => {
+  const preds = [{ id: "rice", score: 0.38 }, { id: "dal", score: 0.27 },
+    { id: "sabji", score: 0.19 }, { id: "roti", score: 0.05 }];
+  assert.deepStrictEqual(FoodVision.componentsFromPredictions(preds).map(p => p.id),
+    ["rice", "dal", "sabji"]);
+  // Combo plate suppresses its own parts (no double-count).
+  assert.deepStrictEqual(FoodVision.componentsFromPredictions(
+    [{ id: "thali", score: 0.5 }, { id: "rice", score: 0.2 }, { id: "dal", score: 0.15 }])
+    .map(p => p.id), ["thali"]);
+  const m = Meal.estimateMacros([{ id: "rice", portions: 1 },
+    { id: "dal", portions: 1 }, { id: "sabji", portions: 1 }]);
+  assert.deepStrictEqual(m, { carbs: 75, protein: 16, calories: 540, fat: 11, fibre: 13 });
 });
 
 
@@ -763,14 +771,14 @@ check("model log: empty log is honest (null accuracy, no fake data)", () => {
   assert.ok(s.buckets.every(b => b.count === 0 && b.accuracy === null));
   assert.strictEqual(s.buckets.length, 5); // below-60 + 60-70..90-100
 });
-check("model log: approve/correct/reject/pending scoring + buckets + calibration", () => {
+check("model log: auto-logged/corrected scoring + buckets + calibration (no approval gate)", () => {
   const storage = memStorage();
   const email = "Suro@Example.com";
   const pred = (id, score, head, zero) => ({ id, score, headScore: head, zeroScore: zero, source: "indian-head+clip" });
   // 1: confident correct roti (90-100 bucket)
   const e1 = ModelLog.addEntry(email, ModelLog.makeEntry(
     [pred("roti", 0.94, 0.97, 0.8), pred("paratha", 0.04, 0.02, 0.1)], { fileName: "01-roti.jpg" }), storage);
-  assert.strictEqual(e1.unsure, false); assert.strictEqual(e1.status, "pending");
+  assert.strictEqual(e1.unsure, false); assert.strictEqual(e1.status, "auto-logged");
   ModelLog.finalizeEntry(email, e1.id, ["roti"], storage);
   // 2: confident wrong: predicted roti 82%, actually paratha (in top-3)
   const e2 = ModelLog.addEntry(email, ModelLog.makeEntry(
@@ -783,16 +791,15 @@ check("model log: approve/correct/reject/pending scoring + buckets + calibration
     [pred("dosa", 0.4, 0.45, 0.2), pred("idli", 0.35, 0.4, 0.15)], { fileName: "03-idli.jpg" }), storage);
   assert.strictEqual(e3.unsure, true);
   ModelLog.finalizeEntry(email, e3.id, ["idli"], storage);
-  // 4: rejected + 5: pending — counted, never scored
-  const e4 = ModelLog.addEntry(email, ModelLog.makeEntry([pred("dal", 0.7, 0.8, 0.3)], {}), storage);
-  ModelLog.rejectEntry(email, e4.id, storage);
+  // 4+5: auto-logged unconfirmed — scored immediately, labelled as such
+  ModelLog.addEntry(email, ModelLog.makeEntry([pred("dal", 0.7, 0.8, 0.3)], {}), storage);
   ModelLog.addEntry(email, ModelLog.makeEntry([pred("sabji", 0.65, 0.7, 0.4)], {}), storage);
   const entries = ModelLog.loadLog(email.toLowerCase(), storage);
   assert.strictEqual(entries.length, 5);
   const s = ModelLog.summarize(entries);
-  assert.strictEqual(s.scored, 3); assert.strictEqual(s.rejected, 1); assert.strictEqual(s.pending, 1);
-  assert.strictEqual(s.top1Correct, 1); assert.strictEqual(s.top3Correct, 3);
-  assert.ok(Math.abs(s.top1Accuracy - 1 / 3) < 1e-9);
+  assert.strictEqual(s.scored, 5); assert.strictEqual(s.autoLogged, 3); assert.strictEqual(s.corrected, 2);
+  assert.strictEqual(s.top1Correct, 3); assert.strictEqual(s.top3Correct, 5);
+  assert.ok(Math.abs(s.top1Accuracy - 3 / 5) < 1e-9);
   assert.strictEqual(s.top3Accuracy, 1);
   const b90100 = s.buckets.find(b => b.id === "90-100");
   assert.strictEqual(b90100.count, 1); assert.strictEqual(b90100.accuracy, 1);
@@ -811,7 +818,7 @@ check("model log: approve/correct/reject/pending scoring + buckets + calibration
   ModelLog.clearLog(email, storage);
   assert.strictEqual(ModelLog.loadLog(email, storage).length, 0);
 });
-check("model log: latest parameters + hypothetical approve vs correct (pending unscored)", () => {
+check("model log: parameters auto-logged immediately; edit marks corrected", () => {
   const storage = memStorage();
   const email = "latest@example.com";
   const pred = (id, score, head, zero) => ({ id, score, headScore: head, zeroScore: zero, source: "indian-head+clip" });
@@ -819,28 +826,21 @@ check("model log: latest parameters + hypothetical approve vs correct (pending u
   assert.strictEqual(ModelLog.bucketFor(0.49).id, "lt60");
   assert.strictEqual(ModelLog.bucketFor(1).id, "90-100");
   assert.strictEqual(ModelLog.bucketFor(null), null);
-  // One scored correct entry as base, then a pending 85% entry.
-  const e1 = ModelLog.addEntry(email, ModelLog.makeEntry([pred("idli", 0.9, 0.95, 0.7)], {}), storage);
-  ModelLog.finalizeEntry(email, e1.id, ["idli"], storage);
-  const pending = ModelLog.addEntry(email, ModelLog.makeEntry(
-    [pred("roti", 0.85, 0.9, 0.5), pred("paratha", 0.1, 0.08, 0.3)], { fileName: "x.jpg" }), storage);
-  const entries = ModelLog.loadLog(email, storage);
-  // Aggregate stays honest: pending not scored.
-  assert.strictEqual(ModelLog.summarize(entries).scored, 1);
-  const h = ModelLog.hypothetical(entries, pending);
-  assert.strictEqual(h.bucket.id, "80-90"); assert.strictEqual(h.baseScored, 1);
-  assert.strictEqual(h.ifCorrect.scored, 2); assert.strictEqual(h.ifCorrect.top1Accuracy, 1);
-  assert.ok(Math.abs(h.ifCorrect.meanConfidence - 0.875) < 1e-9);
-  assert.ok(Math.abs(h.ifCorrect.calibrationGap - 0.125) < 1e-9);
-  assert.strictEqual(h.ifCorrect.bucketAccuracy, 1);
-  assert.strictEqual(h.ifCorrected.top1Accuracy, 0.5);
-  assert.ok(Math.abs(h.ifCorrected.calibrationGap - (0.5 - 0.875)) < 1e-9);
-  assert.strictEqual(h.ifCorrected.bucketAccuracy, 0);
-  // Already-scored entry is excluded from base (no double count).
-  const scoredEntry = entries.find(e => e.id === e1.id);
-  assert.strictEqual(ModelLog.hypothetical(entries, scoredEntry).baseScored, 0);
-  // Failed entry has no hypothetical.
-  assert.strictEqual(ModelLog.hypothetical(entries, ModelLog.makeEntry([], {})), null);
+  const e1 = ModelLog.addEntry(email, ModelLog.makeEntry(
+    [pred("rice", 0.38, 0.4, 0.5), pred("dal", 0.27, 0.3, 0.2), pred("sabji", 0.19, 0.2, 0.15)],
+    { components: [pred("rice", 0.38, 0.4, 0.5), pred("dal", 0.27, 0.3, 0.2), pred("sabji", 0.19, 0.2, 0.15)] }), storage);
+  // No approval: scored at once as unconfirmed auto-logged.
+  let sum = ModelLog.summarize(ModelLog.loadLog(email, storage));
+  assert.strictEqual(sum.scored, 1); assert.strictEqual(sum.autoLogged, 1);
+  assert.deepStrictEqual(e1.finalItems, ["rice", "dal", "sabji"]);
+  // Editing a component marks corrected with edited ground truth.
+  const c = ModelLog.updateComponents(email, e1.id, ["rice", "dal", "paneer"], storage);
+  assert.strictEqual(c.status, "corrected"); assert.strictEqual(c.correctTop1, true);
+  sum = ModelLog.summarize(ModelLog.loadLog(email, storage));
+  assert.strictEqual(sum.corrected, 1); assert.strictEqual(sum.autoLogged, 0);
+  // Saving unedited keeps unconfirmed label.
+  const e2 = ModelLog.addEntry(email, ModelLog.makeEntry([pred("idli", 0.9, 0.95, 0.7)], {}), storage);
+  assert.strictEqual(ModelLog.finalizeEntry(email, e2.id, ["idli"], storage).status, "saved");
 });
 
 console.log("\n" + passed + " tests passed");
