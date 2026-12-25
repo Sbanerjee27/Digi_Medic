@@ -350,12 +350,12 @@ scenario("Meals", "indian head v3: shipped, merged, multi-component, clean scree
   assert.ok(app.includes('for="meal-photo">🖼️ Upload photo</label>'));
   assert.ok(!app.includes("Choose from Photos / Files"), "old two-button picker must be gone");
   assert.ok(app.includes("setMealPhotoMenu(false)"), "dropdown closes on selection/outside tap");
-  assert.ok(app.includes("v2026.12.25-2"), "version label bumped");
+  assert.ok(app.includes("v2026.12.25-3"), "version label bumped");
   const css = fs.readFileSync(path.join(__dirname, "styles.css"), "utf8");
   assert.ok(css.includes(".photo-upload-menu") && css.includes("z-index:58"),
     "dropdown floats above bottom tab bar");
   const indexHtml = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
-  assert.ok(indexHtml.includes("app.js?v=20261225-2") && indexHtml.includes("styles.css?v=20261225-2"),
+  assert.ok(indexHtml.includes("app.js?v=20261225-3") && indexHtml.includes("styles.css?v=20261225-3"),
     "cache-bust query bumped");
   const fv = fs.readFileSync(path.join(__dirname, "food-vision.js"), "utf8");
   assert.ok(fv.includes("indian-food-head-v3.json") && fv.includes("mergePredictions"));
@@ -392,12 +392,12 @@ scenario("Meals", "model accuracy vs confidence log: journey + panel/export/clea
     "auto-logged (unconfirmed)", "corrected by you", "More accuracy detail",
     "model-log-export-json", "model-log-export-csv", "model-log-clear",
     "pendingModelLogId", "finalizeEntry", "updateComponents",
-    "no approval needed", "v2026.12.25-2"])
+    "no approval needed", "v2026.12.25-3"])
     assert.ok(app.includes(marker), marker);
   const css = fs.readFileSync(path.join(__dirname, "styles.css"), "utf8");
   assert.ok(css.includes(".accuracy-card") && css.includes(".component-row"));
   const indexHtml = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
-  assert.ok(indexHtml.includes("model-log.js?v=20261225-2"));
+  assert.ok(indexHtml.includes("model-log.js?v=20261225-3"));
 });
 
 console.log("\nE2E scenarios: " + passed + " passed, " + failed + " failed");

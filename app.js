@@ -350,7 +350,7 @@
       ? `<span class="user-chip">${session.picture ? `<img src="${esc(session.picture)}" alt="" referrerpolicy="no-referrer">` : ""}<span>${esc(session.name)}<br><small>${esc(session.email)} · ${esc(role || "")}</small></span></span>`
       : `<span class="user-chip"><span>Test entry<br><small>${esc(role)} · seed demo</small></span></span>`;
     app.innerHTML = `
-    <header class="topbar"><div><h1>🩺 Digi Medic</h1><div class="sub">${esc(title)} · test build · v2026.12.25-2</div></div>
+    <header class="topbar"><div><h1>🩺 Digi Medic</h1><div class="sub">${esc(title)} · test build · v2026.12.25-3</div></div>
       <div class="row">${userChip}<button class="btn secondary" id="signout">Sign out</button></div></header>
     <main class="wrap">
       <div class="banner">🧪 Test mode — data stays in this browser, separate per account. Not for real medical records yet.</div>
@@ -729,8 +729,6 @@
     const comps = (latest.components && latest.components.length ? latest.components
       : [{ id: latest.predictedId, score: latest.confidence }])
       .map(p => `${esc(foodLabel(p.id))} ${pct(p.score)}`).join(" · ");
-    const cands = (latest.candidates || latest.top3 || []).slice(0, 5)
-      .map(p => `${esc(foodLabel(p.id))} ${pct(p.score)}`).join(", ");
     const statusLabel = latest.status === "corrected" ? "✏️ corrected by you"
       : latest.status === "failed" ? "failed to load"
       : "auto-logged (unconfirmed)";
@@ -742,10 +740,10 @@
       <p class="small" style="margin:4px 0"><strong>Components:</strong> ${comps}<br>
       <strong>Top:</strong> ${esc(foodLabel(latest.predictedId))} · confidence <strong>${pct(latest.confidence)}</strong>
       · bucket ${b ? esc(b.label) : "—"}${latest.unsure ? " · unsure (&lt;60%)" : ""}<br>
-      <strong>Candidates:</strong> ${cands}<br>
       Indian-head ${pct(latest.headScore)} · CLIP ${pct(latest.zeroScore)} · ${esc(latest.source || "—")} · ${statusLabel}</p>
       <p class="muted small" style="margin:4px 0">${sum.total} logged · top-1 accuracy ${pct(sum.top1Accuracy)} (${sum.top1Correct}/${sum.scored})
-      · top-3 ${pct(sum.top3Accuracy)} · mean confidence ${pct(sum.meanConfidence)}
+      · mean confidence ${pct(sum.meanConfidence)}
+      · calibration gap ${sum.calibrationGap === null || sum.calibrationGap === undefined ? "—" : (sum.calibrationGap >= 0 ? "+" : "") + Math.round(sum.calibrationGap * 100) + " pts"}
       · ${sum.autoLogged} unconfirmed auto-logged, ${sum.corrected} corrected. Editing a component marks it corrected.</p>
       <details class="meal-details"><summary>More accuracy detail</summary>
         <div class="mlog-table-wrap"><table class="mlog-table">
